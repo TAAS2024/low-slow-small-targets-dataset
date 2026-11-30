@@ -2,15 +2,15 @@
 
 English | [中文](README_CN.md)
 
-A synthetic data generation framework for low-slow-small (LSS) aerial targets, built on two adversarial agents and a closed feedback loop. Every sample has its target position, scale and bounding box fixed before rendering, and verified afterwards by an independent validator.
+A synthetic data generation framework for low-slow-small (LSS) aerial targets, built on a generator and an independent validator wired into a closed feedback loop. Every sample has its target position, scale and bounding box fixed before rendering, and verified afterwards by an independent validator.
 
-Paper: *A Spatially Controlled Closed-Loop Framework for Synthetic Low-Slow-Small Target Dataset Generation* (under review, Neurocomputing).
+Paper: *CDFF: A Closed-Loop Data Flywheel Framework with Staged Validation for Controllable LSS Aerial Target Synthesis* (under review, Neurocomputing).
 
 ---
 
 ## 1. The problem
 
-Low-slow-small targets — small multi-rotors, tethered kites, aerostats, balloons — occupy 15×15 to 30×30 pixels at 200–500 m stand-off ranges. Minimal radar cross-section, weak acoustic emission and faint thermal signature make real data expensive to collect. Generating training data with diffusion models looks like a shortcut, until two obstacles appear.
+Low-slow-small targets — small multi-rotors, tethered kites, aerostats, balloons — subtend about 18 pixels at 200 m and about 7 pixels at 500 m for a 0.3 m target. Minimal radar cross-section, weak acoustic emission and faint thermal signature make real data expensive to collect. Generating training data with diffusion models looks like a shortcut, until two obstacles appear.
 
 **Geometry cannot be controlled unattended.** Layout-conditioned models need a hand-prepared condition map per sample; prompt conditioning gives no trustworthy coordinates or scale. The generator does not know where the target should land or how large it should be, so there is no box to record.
 
@@ -26,7 +26,7 @@ CDFF treats these as one problem: turn an ordinary background photograph into a 
 ┌──────────────────────────────────────────────────────────────┐
 │                        GENERATOR                              │
 │  M1 parse → M2 retrieve → M3 depth/affordance → M4 markers    │
-│  → M5 LoRA synthesis → M6 ControlNet repaint → M7 pseudo-IR   │
+│  → M5 LoRA + ControlNet repaint → M6 pseudo-IR                │
 └───────────────────────────────┬──────────────────────────────┘
                                 │ pixel-aligned RGB–IR pair + box
                                 ▼
@@ -262,9 +262,9 @@ The benchmark is 300 visible and pseudo-infrared pairs, stratified over nine sce
 On the value of the chain over a scalar criterion: across 302 composites, the BRISQUE threshold alone accepts 267 (88.4%), while the V6→V7→V9 chain accepts 161 (53.3%), agreeing on 158. That pool is `out_E2/metrics.json`: the 300 main-benchmark samples plus the same hard case (a0149, target 20 px at 180 m) from the repaint and paste arms — merged because it passes the scalar threshold while the chain rejects it, which moves the Jaccard index *down* from 0.590 to 0.585, so the pooling is not a selection effect. Of the 109 composites the scalar threshold admits and the chain rejects, 108 carry the undetectable-target code and one fails the visible-quality stage, so the 40.8% gap measures detector saliency on targets a few dozen pixels wide rather than gross image defects. `audit_tables_v20.py` recomputes every table from those per-sample records and asserts each cell; it currently passes 51/51 in a fresh clone and 53/53 where the background pool is on disk, the two extra assertions being the pool census. The background pool itself (37,852 images) is not in this repository, so for Table 2 the scene rows stay unasserted, and `audit_v20.py` is an author-side tool that needs the paper's .docx source and is not a repository-internal entry point.
 **Ablations E1–E3.** E1 compares marker injection against hard paste on 150 paired targets and is a null result on geometry and no-reference quality (position error 1.241 against 1.241 px, IoU 0.706 against 0.706, BRISQUE 20.67 against 20.64); the one resolved difference is the local contrast ratio (1.338 against 1.655, paired p = 4.9e-05). E2 asks whether both geometric conditions are required, regenerating 100 paired targets under dual, depth-only, segmentation-only and two intermediate segmentation scales. Alignment and global quality are identical across those arms by construction — coordinate, scale and marker geometry are fixed upstream of the generative model — and the arms separate only in boundary fusion: dual is worse than depth-only (boundary-gradient excess 2.286 against 2.114, paired p = 1.1e-05) and better than segmentation-only (2.316, p = 0.006, uncorrected). With the depth branch held at 0.85, lowering the segmentation scale to 0.60 and 0.40 moves the excess to 2.276 and 2.249 (p = 0.525 and 0.149), which is monotonic but shallow: the segmentation weight accounts for 0.037 of the 0.172 gap to depth alone, so over-constraint is not the source. E3 disables the adapter and leaves placement untouched (1.252 against 1.249 px, p = 0.53), while box IoU moves from 0.706 to 0.744 (p = 9.0e-04, rank-biserial r = 0.33) and tracks the silhouette the adapter renders, since the reference box is fixed upstream by marker injection. Records: `out_E1_fusion`, `out_E4_both`, `out_E4_depth`, `out_E4_seg`, `out_E4_d85s60`, `out_E4_d85s40`, `out_E4sweep_fusion`.
 
-Section 4.5 of the paper reports sixteen paired tests, two-sided and uncorrected. Under a Bonferroni threshold of 0.05/16 = 3.1e-03 three results remain resolved — the repaint boundary effect (p = 4.9e-05), dual against depth-only (p = 1.1e-05) and the adapter's shift in box IoU (p = 9.0e-04). The remainder are exploratory and are read as such in the paper.
+Section 4.5 of the paper reports twelve paired tests, two-sided. Under a Bonferroni threshold of 0.05/12 = 4.2e-03 three results remain resolved — the repaint boundary effect (p = 4.9e-05), dual against depth-only (p = 1.1e-05) and the adapter's shift in box IoU (p = 9.0e-04). The remainder are exploratory and are read as such in the paper.
 
-**Closed-loop regimes.** Three regimes ran for four cycles of 60 target points (`out_B_A1`, `out_B_A2`, `out_B_A3`). A1 leaves the loop open and holds 0.567–0.583 per-attempt acceptance, 138 of 240 points (57.5%). A2 reallocates the sampling budget after every cycle: the 40 strata are the cells of the sampling grid over slant distance and weather, each weight is multiplied by the ratio of that stratum's smoothed pass rate to the global pass rate, smoothed as (passes + 2) / (attempts + 4), floored at 30% of a uniform share and renormalised. It completes 172 of 240 points (71.7%) at 720 attempts; A3 adds curriculum hardening and completes the same 172 at 704 attempts. Over four cycles the weights move from 40 equal strata (max/min = 1.00) to a 6.15-fold spread, and the cost per accepted sample rises from 30.9 s (A1) to 74.7 s (A2) and 84.9 s (A3). The loop therefore acts on which strata fill the quota, not on how well a sample renders: the parameter-update paths are gated by buffer capacities of 50, 30 and 20 that four cycles of 60 points rarely reach, and BRISQUE and IoU do not improve monotonically across the cycles. A composition caveat applies — the final validation stage requires a detector to localise every ground-truth box and 71% of A1 rejections carry the undetectable-target code, so loop-accepted samples are a detector-selected subset, and evaluating a detector of the same family on it is circular.
+**Closed-loop regimes.** Three regimes ran for four cycles of 60 target points (`out_B_A1`, `out_B_A2`, `out_B_A3`). A1 leaves the loop open and holds 0.567–0.583 per-attempt acceptance, 138 of 240 points (57.5%). A2 reallocates the sampling budget after every cycle: the 40 strata are the cells of the sampling grid over slant distance and weather, each weight is multiplied by the ratio of that stratum's smoothed pass rate to the global pass rate, smoothed as (passes + 2) / (attempts + 4), floored at 30% of a uniform share and renormalised. It completes 172 of 240 points (71.7%) at 720 attempts; A3 adds a learned stratum-yield predictor, a logistic model over distance and weather that drops a point from the second and third draws when the predicted pass probability falls below 0.15, and completes the same 172 at 704 attempts. Over four cycles the weights move from 40 equal strata (max/min = 1.00) to a 6.15-fold spread, and the cost per accepted sample rises from 30.9 s (A1) to 74.7 s (A2) and 84.9 s (A3). The loop therefore acts on which strata fill the quota, not on how well a sample renders: the parameter-update paths are gated by buffer capacities of 50, 30 and 20 that four cycles of 60 points rarely reach, and BRISQUE and IoU do not improve monotonically across the cycles. A composition caveat applies — the final validation stage requires a detector to localise every ground-truth box and 71% of A1 rejections carry the undetectable-target code, so loop-accepted samples are a detector-selected subset, and evaluating a detector of the same family on it is circular.
 
 
 A boundary on the evidence: the experiments characterise the **generation process** — whether the target lands at the requested position and scale, and whether defective samples are caught — not the utility of the product. No detector was trained on CDFF output and evaluated on real imagery, so nothing here supports a claim of improved detection accuracy.
@@ -277,15 +277,15 @@ A boundary on the evidence: the experiments characterise the **generation proces
 - The three-way failure-buffer routing and the "threshold rollback when batch acceptance drops below 10%" rule are design constraints. The buffer itself and stage-wise short-circuiting are implemented; the routing scheduler and rollback are not.
 - V9 uses a COCO-pretrained YOLOv8x, whose class list contains no aerial target. It serves as a downstream saliency proxy, not as evidence of detection accuracy.
 - The closed loop adapts the sampling budget, not the generator. Over four cycles the parameter-update paths, gated by buffer capacities of 50, 30 and 20, were never reached, and BRISQUE and IoU do not improve monotonically; the measured effect is quota completion from 57.5% to 71.7% at 2.4 times the cost per accepted sample.
-- Three of the sixteen paired comparisons in §4.5 survive a Bonferroni threshold of 0.05/16 = 3.1e-03. The others are uncorrected single-comparison values and are read as exploratory.
+- Three of the twelve paired comparisons in §4.5 survive a Bonferroni threshold of 0.05/12 = 4.2e-03. The others are uncorrected single-comparison values and are read as exploratory.
 - The E2 arms are identical in alignment and global quality by construction, so that table cannot show a conditioning effect on placement; the comparison is only informative through the boundary-fusion metrics.
 
 ## 10. Citation
 
 ```bibtex
 @article{li_cdff,
-  title  = {A Spatially Controlled Closed-Loop Framework for Synthetic
-            Low-Slow-Small Target Dataset Generation},
+  title  = {CDFF: A Closed-Loop Data Flywheel Framework with Staged
+            Validation for Controllable LSS Aerial Target Synthesis},
   author = {Li, Qingming and Zhang, Yanxin and Zhu, Zhongpan and He, Bin},
   note   = {Manuscript under review, Neurocomputing}
 }
