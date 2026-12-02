@@ -61,7 +61,9 @@ SCENES = ["pure_sky", "coastal", "urban", "rural", "forest",
           "mountain", "desert", "industrial", "airfield"]
 TIMES = ["dawn", "morning", "afternoon", "dusk", "night"]
 WEATHERS = ["clear", "cloudy", "rain", "fog", "haze"]
-# distance(px 距离参数) → 归档管线换算 size = clip(3600/d, 12, 96)
+# distance(m) → 归档管线换算 size = clip(κ/d, 12, 96)，κ=3600（见 app/geometry_lss.py）。
+# 注意 30 m 与 150/180 m 落在 dval 旧线性映射的单调域 [30,140] m 之外，
+# 复跑老产物请置 CDFF_DEPTH_MAP=linear，新跑用默认 disparity。
 DISTANCES = [30, 40, 55, 75, 95, 120, 150, 180]
 ACTIONS = ["hover", "approach", "retreat", "cross", "orbit"]
 

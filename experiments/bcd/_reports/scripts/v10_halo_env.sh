@@ -1,0 +1,2 @@
+export BCD_HALO_FIX=1
+export BCD_HALO_SIGMA=1.0

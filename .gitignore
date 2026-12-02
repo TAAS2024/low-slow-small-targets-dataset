@@ -57,3 +57,22 @@ experiments/**/crops/
 # OS
 .DS_Store
 Thumbs.db
+
+# ── 2026-12-02 补充：符号链接 ─────────────────────────────────────────
+# 上面带尾斜杠的规则只匹配真目录，不匹配指向项目根的符号链接，故单列。
+0-model
+1-background-pool
+2-Lora training
+0-database
+3-LLM starter
+4-Transformer
+5-Controlnet
+6-Validator
+
+# ── 2026-12-02 补充：稿件与渲染件 ────────────────────────────────────
+# 仓库是 public，论文在投，docx/pdf 一律不进版本库。
+experiments/**/*.docx
+experiments/**/*.pdf
+
+# ── 2026-12-02 补充：临时运行日志 ────────────────────────────────────
+_log_*.txt

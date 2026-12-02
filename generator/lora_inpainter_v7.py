@@ -77,6 +77,73 @@ GEN_SIZE = 512
 DEFAULT_GEN_STEPS = 20
 
 
+def _light_masked_enabled() -> bool:
+    """v7.5 光照匹配只作用于目标像素（默认开）。设 BCD_LIGHT_MASKED=0 回到全图表乘。
+
+    原实现把 ratio 乘到整个圆盘（含背景像素）上，天空背景下会在目标周围
+    留下一个直径 2.4*actual_px 的提亮圆斑 —— 即"纯色背景污染"。
+    """
+    return os.environ.get("BCD_LIGHT_MASKED", "1").strip().lower() not in (
+        "0", "false", "no", "off")
+
+
+def _cnet_detail_spec():
+    """v7.5 细节移植：BCDA_CNET_DETAIL="sigma,k[,edge_px]"（默认关）。
+
+    动机：96 px 的目标在 512² 画布上被放大 5.3×，SD 在 strength 0.65 / 9 步下
+    会按 512 分辨率的口径"补"出表面纹理；缩回 96 px 后这些 1-2 px 的假纹理
+    就是肉眼看到的"纹路不对"。实测目标内部 3×3 中值残差（hf）：
+        原剪影 1.64 / s0.30 3.41 / s0.65 13.44  —— 8.2× 过拟合。
+    降步数只能压到 2.1×，故改为频带移植：mask 内保留 CN 的低频（色调与光照
+    过渡，即"边界调和"的实质），高频换回原始剪影；只在紧贴 mask 边界的
+    edge_px 宽度内仍取 CN 的全频带，让轮廓被 diffusion 重塑。
+    """
+    raw = os.environ.get("BCD_CNET_DETAIL", "").strip()
+    if not raw:
+        return None
+    try:
+        parts = [float(v) for v in raw.split(",")]
+    except ValueError:
+        return None
+    sigma = parts[0]
+    k = parts[1] if len(parts) > 1 else 1.0
+    edge = parts[2] if len(parts) > 2 else 3.0
+    if sigma <= 0:
+        return None
+    return float(sigma), float(np.clip(k, 0.0, 1.0)), float(max(0.0, edge))
+
+
+def _cnet_guard_px() -> float:
+    """v7.5 mask 外的权重截断半径（默认 0=关；建议 2.0）。
+
+    soft_mask 会向外膨胀 fp px，这段羽化把 SD 输出按 0.1~0.5 权重漏进背景；
+    四旋翼桨叶之间的空隙（距 mask 边界可达 5px）因此被替换成平涂色块。
+    >0 时：mask 外 <0.5px 权重不变，到 (0.5+guard) px 处线性归零，
+    于是 mask 内仍 100% 取 CN 输出（边界调和完整保留），而 >guard 的背景
+    逐像素等于原图。
+    """
+    try:
+        return max(0.0, float(os.environ.get("BCD_CNET_GUARD", "0")))
+    except ValueError:
+        return 0.0
+
+
+def _cnet_inset_px() -> int:
+    """v7.5 ControlNet 融合带内蚀像素数（默认 0 = 旧行为：向外膨胀 feather）。
+
+    >0 时融合权重在 mask 外恒为 0、mask 内由边缘向里 inset px 线性升到 1，
+    于是背景（含四旋翼桨叶之间的空隙）永远保持原图，ControlNet 输出不会
+    以任何权重泄漏到 mask 之外。
+    """
+    raw = os.environ.get("BCD_CNET_INSET", "0").strip().lower()
+    if raw in ("auto", "fp"):
+        return -1                       # 交给调用方用自适应羽化宽度 fp
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return 0
+
+
 def _halo_fix_enabled() -> bool:
     """v7.4 融合带修复开关（默认开）。设 BCD_HALO_FIX=0 可关闭做 A/B 对照。"""
     return os.environ.get("BCD_HALO_FIX", "1").strip().lower() not in (
@@ -489,14 +556,21 @@ class LoraInpainterV7:
     # Step 5: ControlNet(depth+seg) 驱动重绘
     # ═══════════════════════════════════════════════════════════
 
-    def _match_lighting(self, comp, bg_crop, drone_r, dcx, dcy):
-        """匹配无人机与背景天空的亮度"""
+    def _match_lighting(self, comp, bg_crop, drone_r, dcx, dcy, drone_mask=None):
+        """匹配无人机与背景天空的亮度
+
+        v7.5: 传入 drone_mask 时，权重只在目标像素上非零（背景不再被乘 ratio）。
+        """
         h, w = comp.shape[:2]
         yg, xg = np.mgrid[0:h, 0:w]
         dist = np.sqrt((xg - dcx) ** 2 + (yg - dcy) ** 2)
         dm = np.clip(1.0 - dist / max(drone_r * 1.2, 1), 0, 1)
+        if drone_mask is not None and _light_masked_enabled():
+            dm = dm * (drone_mask > 0).astype(np.float32)
         bf = bg_crop.astype(np.float32)
         sm = 1.0 - dm
+        if dm.sum() <= 1e-8:
+            return comp
         sw = sm / (sm.sum() + 1e-8)
         sky_m = np.average(bf, axis=(0, 1), weights=sw)
         cf = comp.astype(np.float32)
@@ -561,8 +635,12 @@ class LoraInpainterV7:
         #   而 _match_lighting 内部再乘 1.2 → 实际作用半径 76.8px，是无人机
         #   半尺寸(32px)的 2.4 倍：整片背景被乘上一个标量亮度系数，形成一圈
         #   宽约 154px 的亮度台阶（实测 ring 内 74~100% 像素被改动）。
+        # v7.5: 光照匹配只用于 SD 的 init image；mask 外的回填基准必须是**未匹配**
+        #   的原 composite，否则圆盘内背景会被整体乘上 ratio（纯色污染）。
+        crop_comp_raw = crop_comp.copy()
         crop_comp = self._match_lighting(crop_comp, crop_bg, actual_px / 2.0,
-                                         cx - x1, cy - y1)
+                                         cx - x1, cy - y1,
+                                         crop_mask)
 
         # ── Init image（光照匹配后的 composite） ──
         crop_rgb = cv2.cvtColor(crop_comp, cv2.COLOR_BGR2RGB)
@@ -672,6 +750,27 @@ class LoraInpainterV7:
             (fk, fk), max(0.8, fp / 2.5))
         soft_mask = np.clip(soft_mask, 0, 1)
 
+        # ── v7.5 融合带内蚀 ──
+        # 动机：向外膨胀的羽化带会把 SD 重绘结果按 0.1~0.5 权重漏进背景，
+        #   四旋翼桨叶之间的空隙尤其明显 —— 表现为目标周围出现与背景无关的
+        #   纯色小块（实测若干 10x9 区域 std<3，颜色为平涂深蓝）。
+        #   inset>0 时权重在 mask 外恒为 0，只在 mask 内侧 inset px 内线性升起，
+        #   于是背景（含桨叶空隙）逐像素等于原图，而边界调和仍发生在剪影内侧。
+        _guard = _cnet_guard_px()
+        if _guard > 0:
+            _outm = (crop_mask == 0)
+            if _outm.any():
+                _dout = cv2.distanceTransform(_outm.astype(np.uint8), cv2.DIST_L2, 5)
+                _k = np.clip(1.0 - (_dout - 0.5) / float(_guard), 0.0, 1.0)
+                soft_mask = (soft_mask * np.where(_outm, _k, 1.0)).astype(np.float32)
+        _inset = _cnet_inset_px()
+        if _inset < 0:
+            _inset = int(fp)
+        if _inset > 0:
+            _m8 = (crop_mask > 0).astype(np.uint8)
+            _din = cv2.distanceTransform(_m8, cv2.DIST_L2, 5)
+            soft_mask = (np.clip(_din / float(_inset), 0.0, 1.0) * _m8).astype(np.float32)
+
         # ── v7.4 融合带（halo）修复 ──
         # 诊断来源 experiments/bcd/diag_halo_detail.py（out_D，n=60，目标周边 w px 环带）：
         #   final 高频噪声 20.01 vs 背景 5.35（+14.7）；Laplacian 方差比 1147（中位 172）；
@@ -687,7 +786,28 @@ class LoraInpainterV7:
         #   ring 噪声 19.79→10.90、lapvar 比 |中位| 169.8→56.4、|sat 差| 7.83→1.16、
         #   |val 差| 7.92→1.37、|green 差| 1.81→0.25、delta 23.11→11.74。
         cnet_f = cnet_crop.astype(np.float32)
-        comp_f = crop_comp.astype(np.float32)
+        # v7.5: 回填基准取未光照匹配的 crop（mask 外与背景逐像素一致）
+        comp_f = crop_comp_raw.astype(np.float32)
+        # ── v7.5 细节移植（频带分离） ──
+        #   低频（σ 高斯以上）取 CN 输出 → 保留 diffusion 的色调/光照调和；
+        #   高频换回未重绘的 composite → 目标表面回到剪影自身的材质；
+        #   距 mask 边界 edge_px 内仍用 CN 全频带 → 轮廓照旧由 diffusion 重塑。
+        _det = _cnet_detail_spec()
+        if _det is not None:
+            _sig, _dk, _edge = _det
+            _cn_lo = cv2.GaussianBlur(cnet_f, (0, 0), _sig)
+            _cp_lo = cv2.GaussianBlur(comp_f, (0, 0), _sig)
+            _hc = cnet_f - _cn_lo
+            _hp = comp_f - _cp_lo
+            if _edge > 0:
+                _dinn = cv2.distanceTransform((crop_mask > 0).astype(np.uint8),
+                                              cv2.DIST_L2, 5)
+                _w = np.clip((_dinn - _edge) / max(_edge, 1e-6), 0.0, 1.0)
+            else:
+                _w = np.ones(crop_mask.shape, np.float32)
+            _w = (_w * _dk)[..., None]
+            cnet_f = _cn_lo + _hc * (1.0 - _w) + _hp * _w
+
         if os.environ.get("BCD_HALO_DEBUG", "0") == "1":
             _dbg = (crop_mask == 0) & (soft_mask > 0.002)
             print(f"  [halo-debug] module={__file__} enabled={_halo_fix_enabled()} "

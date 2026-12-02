@@ -62,6 +62,9 @@ DIST_BINS = harness.DISTANCES
 WEATHERS = harness.WEATHERS
 STRATA = [(d, w) for d in DIST_BINS for w in WEATHERS]
 FLOOR_RATIO = 0.3
+# mode="failure" 下被视作「可修复」的验证阶段：适配器渲染（V4）与复合质量（V6）
+# 可以靠换种子/微调解决；V9（目标缺失）是结构性问题，重采样解决不了，故不加权。
+REPAIRABLE_STAGES = ("V4", "V6")
 
 
 # ════════════════════════════════════════════════════════════════════════
@@ -74,16 +77,49 @@ def uniform_weights() -> dict:
 
 
 def reallocate(weights: dict, pass_stats: dict, alpha: float = 2.0,
-               beta: float = 1.0) -> dict:
-    """实测合格率高的分层获得更多采样预算（带覆盖下限，防止坍塌到近场）。"""
+               beta: float = 1.0, mode: str | None = None,
+               fail_hist: dict | None = None) -> dict:
+    """按反馈重分配采样预算（带覆盖下限，防止坍塌到近场）。
+
+    mode="rate"（默认）：实测合格率高的分层获得更多预算。
+        这是论文 Section 4.6 报告的全部结果所用的规则，也是唯一被正文声明的
+        规则——它优化的是「单位预算的产出」，不是「难例优先」。
+
+    mode="failure"（实验开关，正文未声明任何结果）：把预算推向失败更多、
+    且失败集中在可修复阶段的分层。`fail_hist[s]` 是该分层各验证阶段失败计数
+    （Counter 或 dict，键为 "V4"/"V6"/… ）。可修复阶段默认取适配器/复合阶段
+    （V4、V6），结构性问题（V9 目标缺失）不加权，因为重采样解决不了它。
+
+    两种模式共享同一个 30% 覆盖下限与同一套平滑，因此 `mode` 是唯一变量。
+    """
+    mode = (mode or os.environ.get("CDFF_ALLOC_MODE", "rate")).lower()
     tot_p = sum(v[0] for v in pass_stats.values())
     tot_n = sum(v[1] for v in pass_stats.values())
     g = (tot_p + alpha) / (tot_n + 2 * alpha) if tot_n else 0.5
-    raw = {}
-    for s in STRATA:
-        p, n = pass_stats.get(s, (0, 0))
-        rate = (p + alpha) / (n + 2 * alpha) if n else g
-        raw[s] = weights.get(s, 1.0 / len(STRATA)) * (max(rate / max(g, 1e-6), 1e-3) ** beta)
+
+    if mode == "rate":
+        raw = {}
+        for s in STRATA:
+            p, n = pass_stats.get(s, (0, 0))
+            rate = (p + alpha) / (n + 2 * alpha) if n else g
+            raw[s] = weights.get(s, 1.0 / len(STRATA)) * (max(rate / max(g, 1e-6), 1e-3) ** beta)
+    elif mode == "failure":
+        fixable = REPAIRABLE_STAGES
+        mass = {}
+        for s in STRATA:
+            h = (fail_hist or {}).get(s) or {}
+            m = sum(c for k, c in h.items()
+                    if str(k).split("_")[0].upper() in fixable)
+            mass[s] = float(m)
+        tot_f = sum(mass.values())
+        raw = {}
+        for s in STRATA:
+            share = (mass[s] + alpha) / (tot_f + alpha * len(STRATA)) if tot_f else 1.0 / len(STRATA)
+            base = 1.0 / len(STRATA)
+            raw[s] = weights.get(s, base) * (max(share / base, 1e-3) ** beta)
+    else:
+        raise ValueError(f"unknown CDFF_ALLOC_MODE={mode!r} (rate|failure)")
+
     floor = FLOOR_RATIO / len(STRATA)
     raw = {s: max(v, floor) for s, v in raw.items()}
     z = sum(raw.values())
@@ -290,10 +326,16 @@ def run_cycle(engine, pipe, arm: str, items: list, cdir: Path,
               f"{len(ok)} pass ({len(ok)/max(len(entries),1)*100:.1f}%)",
               flush=True)
 
-        # 下一轮要重试谁
-        status = {x["gid"]: x for x in scored}
+        # 下一轮要重试谁。
+        # 注意：status 的键必须是 sample_id（形如 k0_0001_r0），不能是 gid。
+        # 2026-11-30 修复：此处原为 {x["gid"]: x}，而查找用的是 f"{gid}_r{rnd}"，
+        # 两把键永远对不上，pending 从未被过滤 → 每轮都把全部目标点重跑一遍。
+        # 所有 2026-11-30 之前归档的 run（out_B_A2 / out_B_A3）因此是
+        # best-of-(max_retries+1) 独立抽样，而非“只重试失败点”。
+        # 论文中的 A2/A3 数字来自这些归档 run，不得用本修复后的行为去解释。
+        status = {x["sample_id"]: x for x in scored}
         pending = [it for it in pending
-                   if not status.get(f"{it['gid']}_r{rnd}", {}).get("passed")]
+                   if not status.get(f"{it['gid']}_r{rnd}", {}).get("passed", False)]
 
         # A3：按预测 yield 裁剪重试名单（预测无望的不再浪费 GPU）
         if arm == "A3" and predictor is not None and predictor.model is not None \
@@ -404,8 +446,16 @@ def main() -> None:
                 print(f"  [cycle {k}] yield predictor trained on "
                       f"{predictor.n_train} samples", flush=True)
 
+        # 每个分层的阶段失败直方图，仅供 CDFF_ALLOC_MODE=failure 使用；
+        # 默认 rate 模式下 reallocate 完全不读它，结果与历史完全一致。
+        fail_hist = defaultdict(Counter)
+        for x in r0:
+            if not x.get("passed"):
+                fail_hist[(x["distance"], x["weather"])][x.get("failure_code") or "UNKNOWN"] += 1
+
         if a.arm in ("A2", "A3"):
-            weights = reallocate(weights, dict(per_stratum))
+            weights = reallocate(weights, dict(per_stratum),
+                                 fail_hist=dict(fail_hist))
         else:
             weights = uniform_weights()
 

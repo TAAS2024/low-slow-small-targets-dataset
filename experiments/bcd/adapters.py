@@ -25,11 +25,29 @@ DRONE_CATEGORY = "uav"
 
 
 def _read(path: Optional[Path]):
+    """读图为 **RGB**（不是 OpenCV 默认的 BGR）。
+
+    2026-11-30 修复：原先直接返回 cv2.imread 的 BGR 结果，而 piq.brisque /
+    skimage 等 IQA 实现都按 RGB 解释通道序，同一张图两种读法可相差 1–11 个
+    BRISQUE 点（实测 d0135 43.12 vs 54.07），足以在 45 阈值附近翻转判定。
+    评估侧（ablation_driver.metrics）一直走 PIL 的 RGB，两侧口径因此不一致。
+
+    所有 2026-11-30 之前归档的 V6 判定（表 4 中“V6 拦下的 1 个”和“BRISQUE
+    拒绝但分阶段验证器保留的 3 个”）都是在 BGR 口径下产生的，论文中已按此
+    披露，不得用本修复后的行为重新解释那些数字。
+    """
     if path is None:
         return None
     if not path.exists():
         return None
-    return cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+    img = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+    if img is None:
+        return None
+    if img.ndim == 3 and img.shape[2] == 3:
+        return cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+    if img.ndim == 3 and img.shape[2] == 4:
+        return cv2.cvtColor(img, cv2.COLOR_BGRA2RGBA)
+    return img  # 单通道（红外）无需转换
 
 
 def _xyxy_to_cxcywh(bbox, W: int, H: int) -> np.ndarray:

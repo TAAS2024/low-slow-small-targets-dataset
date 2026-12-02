@@ -22,6 +22,7 @@ aggregate_results.py — 汇总 BCD 实验全部产物，产出论文可直接�
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -32,6 +33,26 @@ def load(p: Path):
         return json.loads(p.read_text(encoding="utf-8"))
     except Exception:
         return None
+
+
+def entropy_discrete(values):
+    """离散变量的经验香农熵（bit），直接对取值计数。
+
+    与 eval_core.shannon_entropy(values, bins=10) 的连续直方图口径不同。
+    后者套在本课题的尺度变量上会低估：目标尺度只有 8 个取值
+    （20/24/30/37/48/65/90/96 px，各 37-38 个），
+    10-bin 直方图算出 2.4966，八级离散口径为 2.9999（上限 log2(8)=3.000）。
+    论文 Table 3b 用的是离散口径；summary.json 的 entropy_scale_bits 仍是
+    10-bin 口径，两者不可互换引用。
+    """
+    vals = [v for v in values if v is not None]
+    if not vals:
+        return None
+    n = len(vals)
+    cnt: dict = {}
+    for v in vals:
+        cnt[v] = cnt.get(v, 0) + 1
+    return -sum((c / n) * math.log2(c / n) for c in cnt.values())
 
 
 def fmt(v, nd=3):
@@ -89,6 +110,9 @@ def main():
         q = s.get("quality", {})
         dv = s.get("diversity", {})
         cm = s.get("cross_modal_pass_rate")
+        _res = load(HERE / "out_D_eval" / "results.json") or {}
+        _samples = _res.get("samples", []) if isinstance(_res, dict) else _res
+        h_scale_disc = entropy_discrete([r.get("target_px") for r in _samples])
         rows = [
             ["有效样本数 n", s.get("n")],
             ["位置误差均值 (px)", fmt(a.get("pos_err_px", {}).get("mean"))],
@@ -100,7 +124,8 @@ def main():
             ["质量通过率 (BRISQUE)", fmt(q.get("pass_rate"))],
             ["BRISQUE 均值", fmt(q.get("brisque", {}).get("mean"), 2)],
             ["位置熵 (bit)", fmt(dv.get("entropy_nu_bits"))],
-            ["尺度熵 (bit)", fmt(dv.get("entropy_scale_bits"))],
+            ["尺度熵 (bit, 10-bin 连续口径)", fmt(dv.get("entropy_scale_bits"))],
+            ["尺度熵 (bit, 8 级离散口径)", fmt(h_scale_disc)],
             ["去重后多样组数", f"{dv.get('distinct_tuples')}/{dv.get('total_tuples')}"],
             ["跨模态一致率 ⚠️", fmt(cm)],
         ]
@@ -108,6 +133,11 @@ def main():
         body += ("\n\n> ⚠️ **跨模态一致率**为构造性结果：评测器在 `ir_bbox is None` 时"
                  "直接返回 `iou=1.0, assumed=True`，IR 框并非独立测量，"
                  "**不能作为考核指标**（见学术诚信条目 #8）。")
+        body += ("\n\n> 📐 **熵的口径**：位置 (nu, nv) 是连续变量，用 Eq.(16) 的 10 等宽分箱；"
+                 "目标尺度只有 8 个取值，必须用离散经验熵（上表最后一行），"
+                 "10-bin 直方图会低估（2.4966 对 2.9999）。"
+                 "`summary.json` 的 `entropy_scale_bits` 是旧口径遗留值，"
+                 "与论文 Table 3b 的 3.000 bits **不可混引**。")
         L.append(sec("D · 规模化生成与评测（300 对）", body))
     else:
         L.append(sec("D · 规模化生成与评测", "⬜ 未跑"))

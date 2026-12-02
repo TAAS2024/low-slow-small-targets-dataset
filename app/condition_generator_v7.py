@@ -50,6 +50,22 @@ del _d
 from rgb2ir_converter import rgb_to_whitehot  # noqa: E402
 
 
+# ══════════════════════════════════════════════════════════
+# 成像几何：尺度与深度共用同一个自变量（观测距离 d）
+# ══════════════════════════════════════════════════════════
+# 尺度定律 s_px = κ/d、κ 的标定来历、以及两条历史路径为何收口，全部写在
+# app/geometry_lss.py（不依赖 torch / cv2，可被生成器、下游实验与敏感性扫描
+# 共用同一份口径）。这里只做导入，不再本地定义第二套常数。
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+from geometry_lss import (  # noqa: E402
+    KAPPA, SIZE_MIN_PX, SIZE_MAX_PX, DIST_NEAR_M, DIST_FAR_M,
+    DEPTH_MIN, DEPTH_MAX, DEPTH_REF_M, DEPTH_MAP,
+    dval_from_distance, size_px_from_distance, distance_from_size_px,
+    geometry_from_distance,
+)
+
+
 # 语义分割颜色表（与 ControlNet seg 兼容）
 SEG_COLORS = {
     0: (0, 0, 0),        # 未分类/忽略
@@ -172,11 +188,12 @@ def trajectory_to_frames(spec: dict) -> list:
     frames = []
     for pt in traj:
         d = float(pt.get("distance", 75))
+        _g = geometry_from_distance(d)
         frames.append({
             "nu": float(pt.get("norm_u", 0.5)),
             "nv": float(pt.get("norm_v", 0.3)),
-            "size": int(np.clip(3600 / max(d, 25), 12, 96)),  # +20%
-            "dval": float(np.clip(d / 200, 0.15, 0.7)),
+            "size": _g["size"],
+            "dval": _g["dval"],
             "action": pt.get("action", "hover"),
             "distance": d,
         })
@@ -496,16 +513,21 @@ def focus_reposition(bg_path: str, drone_rgba_path: str,
     nu = drone_pos_x / 100.0
     nv = drone_pos_y / 100.0
 
-    # ── 比例尺 → target_px / dval ──
-    # droneScale 0.03-0.5, 映射到 12-96 px (与原 trajectory_to_frames 对齐)
-    target_px = int(np.clip(drone_scale * 192, 12, 96))
-    dval = float(np.clip(drone_scale * 1.4, 0.15, 0.7))
+    # ── 比例尺 → 距离 → target_px / dval ──
+    # 前端仍传归一化比例尺（0.03–0.5），这里先反算成观测距离，再走唯一的
+    # geometry_from_distance() 入口。旧实现走独立的 s = 192·scale 与
+    # dval = 1.4·scale，与轨迹路径的 s = κ/d 只在 d ≈ 72.4 m 单点吻合。
+    _declared_px = float(np.clip(drone_scale * 192.0, SIZE_MIN_PX, SIZE_MAX_PX))
+    declared_distance = distance_from_size_px(_declared_px)
+    _geom = geometry_from_distance(declared_distance)
+    target_px = _geom["size"]
+    dval = _geom["dval"]
 
     gen_seed = int(time.time_ns() / 1000 + frame_index * 777) % (2 ** 31)
     blend_seed = gen_seed + 100_000
 
     print(f"  [Focus] 无人机@({nu:.2f},{nv:.2f}) size={target_px}px "
-          f"depth={dval:.3f} scale={drone_scale:.2f}")
+          f"depth={dval:.3f} d={declared_distance:.1f}m scale={drone_scale:.2f}")
 
     # ── 调用 inpainter.reposition() ──
     out = inpainter.reposition(
@@ -555,12 +577,12 @@ def focus_reposition(bg_path: str, drone_rgba_path: str,
     images["drone_seg"] = [f"/images/{ds_name}"]
 
     # ── 提取 realised geometry + 可视化 ──
-    # focus 模式直接声明 scale（没有 stand-off range），所以写不出 Eq. (3) 的
-    # distance_m；scale 维度的参考值仍然是 target_px 本身，E_scale 照常可算。
+    # focus 模式的比例尺已反算成 declared_distance，所以 Eq. (3) 的距离口径
+    # 在这里是可写的（旧实现传 None，导致 E_scale 只能以 target_px 自身为参考）。
     ds = out["drone_seg"]
     geo = _realised_geometry(
         ds, target_px, dval, fi,
-        distance_m=None,
+        distance_m=declared_distance,
         action="focus",
         sample_id=f"session_{sid}/frame_{fi}")
     if geo:
@@ -581,6 +603,7 @@ def focus_reposition(bg_path: str, drone_rgba_path: str,
         "images": images,
         "nu": nu, "nv": nv,
         "target_px": target_px, "dval": dval,
+        "distance_m": declared_distance,
         "geometry": [geo] if geo else [],
     }
 
