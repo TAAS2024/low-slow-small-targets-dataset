@@ -154,6 +154,7 @@ experiments/downstream/**/*.npz
 # eval_v2 / eval_dut 的过程版本（白名单文件已跟踪，ignore 不影响它们）
 experiments/downstream/eval_v2/*
 experiments/downstream/eval_dut/*
+!experiments/downstream/eval_dut/strata_p1.md
 # 各生成臂输出目录
 experiments/bcd/out_*/
 experiments/bcd/RESULTS.md

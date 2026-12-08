@@ -299,6 +299,8 @@ for geo in out["geometry"]:
 
 `eval_*/multiseed_session_last_s012_final_*` 与 `eval_*/multiseed_session_last_s012_p2_*`。
 
+图 3 与图 4 的逐档数字记录在 `eval_dut/strata_bdr_core.md`、`strata_final.md`、`strata_a2gr_s01234.md` 与 `strata_p1.md` 里；最后一份承载 `Atgt - A1` 与 `A1 - A1rand` 两行，每个文件开头都写明生成命令、分档定义和它喂给论文的哪几行。背后的逐样本张量与各臂运行产物不随仓库分发，所以这些表是可溯源的产物，而不是复现配方。
+
 | 臂 | Anti-UAV AP50 | DUT AP50 |
 |:--|:--|:--|
 | A0dup（双份真实，无合成） | 0.9044 | 0.1892 |

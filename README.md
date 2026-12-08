@@ -309,6 +309,8 @@ Two box conventions coexist: `rgb_bbox` and `ir_bbox` are normalised `[cx, cy, w
 
 `eval_*/multiseed_session_last_s012_final_*` and `eval_*/multiseed_session_last_s012_p2_*`.
 
+The per-bin numbers behind Fig. 3 and Fig. 4 live in `eval_dut/strata_bdr_core.md`, `strata_final.md`, `strata_a2gr_s01234.md` and `strata_p1.md`; the last one carries the `Atgt - A1` and `A1 - A1rand` rows, and each file opens with the command, the bin definition and the paper rows it feeds. The per-sample tensors and per-arm runs behind them are not redistributed, so these tables are the traceable artefact rather than a reproduction recipe.
+
 | Arm | Anti-UAV AP50 | DUT AP50 |
 |:--|:--|:--|
 | A0dup (2x real, no synthetic) | 0.9044 | 0.1892 |
