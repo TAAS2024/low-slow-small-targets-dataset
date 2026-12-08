@@ -189,6 +189,41 @@ class ValidatorPipeline:
         self.s3 = s3
         self.failure_buffer = failure_buffer
 
+    # -- C 线：棘轮阈值注入（论文 Eq.11；只在 cycle 边界调用）----------------
+    # θ 的键与方向（"紧" = 更难通过）：
+    #   brisque_thr  S6 BRISQUE 上限        ↓ 更紧
+    #   kl_thr       S7 光照 KL 上限        ↓ 更紧
+    #   size_tol     S7 尺度相对误差容差    ↓ 更紧
+    #   iou_thr      S9 检出 IoU 下限       ↑ 更紧
+    #   conf_thr     S9 检测置信度下限      ↑ 更紧
+    THETA_KEYS = ("brisque_thr", "kl_thr", "size_tol", "iou_thr", "conf_thr")
+
+    def get_thresholds(self) -> dict:
+        return {
+            "brisque_thr": float(self.s0.rgb.brisque_thr),
+            "kl_thr": float(self.s1.lighting.kl_threshold),
+            "size_tol": float(self.s1.size.tolerance),
+            "iou_thr": float(self.s3.iou_thr),
+            "conf_thr": float(self.s3.conf_thr),
+        }
+
+    def set_thresholds(self, theta: dict) -> None:
+        """把 θ(k) 灌进各阶段。validate() 本身仍无副作用；本方法只能在 cycle
+        边界由棘轮调用（05 规范 §3.2：cycle 内判据冻结）。未知键直接报错。"""
+        bad = set(theta) - set(self.THETA_KEYS)
+        if bad:
+            raise KeyError(f"unknown threshold keys: {sorted(bad)}")
+        if "brisque_thr" in theta:
+            self.s0.rgb.brisque_thr = float(theta["brisque_thr"])
+        if "kl_thr" in theta:
+            self.s1.lighting.kl_threshold = float(theta["kl_thr"])
+        if "size_tol" in theta:
+            self.s1.size.tolerance = float(theta["size_tol"])
+        if "iou_thr" in theta:
+            self.s3.iou_thr = float(theta["iou_thr"])
+        if "conf_thr" in theta:
+            self.s3.conf_thr = float(theta["conf_thr"])
+
     @classmethod
     def from_config(cls, config_path: str) -> "ValidatorPipeline":
         with open(config_path, "r", encoding="utf-8") as f:

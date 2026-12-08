@@ -14,6 +14,13 @@ v2 三个 arm（单一变量：反馈用在哪）
   A3  full closed-loop 在 A2 基础上，用累积样本训练 yield 预测器，
                        把重试预算按预测合格率分配到各分层（学"哪里值得多试"）
                        + 按实测合格率重分配采样权重
+  A2U 消融            A2 但 π 恒为均匀（拆开「允许重试」与「重加权」，2026-12-03）
+  A1G 分解臂           A1 + V2 背景闸门（无重试）—— 量出「闸门本身」的贡献
+  A4L A4 + 在线边际收益门槛（retry_policy.RetryStats：按 (阶段,距离4档) 的
+                       实测重试成功率 p̂ ≥ τ 才重试，τ 由 CDFF_RETRY_TAU，默认 0.35）
+  A4  失败码驱动闭环   （2026-12-03 架构升级）π 恒为均匀（保覆盖）+
+                       ① V2 背景闸门：渲染前用 V6 同一度量筛背景（V6 失败前移）
+                       ② 重试只给换种子可能改变结果的失败（retry_policy：V4/V5/V9）
 
 每个 cycle = 一批目标点；每 round = 一次尝试。指标核心是
 **每个 attempt 换来多少"通过验证"的样本**（yield per attempt），
@@ -41,9 +48,13 @@ os.environ.setdefault("HF_HUB_OFFLINE", "1")
 os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent.parent
-WS = ROOT / "0-workspace"
-EVAL_DIR = ROOT / "experiments" / "new test"
+# 2026-12-02 修复：仓库重组后本文件位于 0-workspace/experiments/bcd，
+# HERE.parent.parent 就是 0-workspace 本身；旧写法 ROOT/"0-workspace" 指向不存在的目录。
+WS = HERE.parent.parent
+sys.path.insert(0, str(WS))
+import lss_paths  # noqa: E402
+ROOT = lss_paths.PROJECT_ROOT
+EVAL_DIR = WS / "experiments" / "new test"
 
 for p in [str(HERE), str(WS), str(WS / "app"), str(WS / "generator"),
           str(WS / "loop"),
@@ -65,6 +76,27 @@ FLOOR_RATIO = 0.3
 # mode="failure" 下被视作「可修复」的验证阶段：适配器渲染（V4）与复合质量（V6）
 # 可以靠换种子/微调解决；V9（目标缺失）是结构性问题，重采样解决不了，故不加权。
 REPAIRABLE_STAGES = ("V4", "V6")
+
+# 2026-12-02 修复：验证器实际吐出的 failure_code 是 "S6_RGB_LOW_QUALITY(...)"、
+# "S9_UNDETECTABLE (...)"，而 S7 的码根本没有阶段前缀（"lighting(KL=..)"、
+# "size(...)"）。旧实现用 code.split("_")[0] ∈ {"V4","V6"} 匹配 → 恒为 0，
+# mode=failure 实际退化为均匀采样。这里统一把 code 规范化为论文阶段名 V1–V9。
+_S7_DIMS = ("size", "lighting", "ir_bbox", "cross_modal", "no dimension")
+
+
+def stage_of(code: str | None) -> str:
+    """failure_code → 论文阶段名（"V6" / "V7" / "V9" / …；无法识别返回 "UNKNOWN"）。"""
+    c = str(code or "").strip()
+    if not c or c == "PASS":
+        return "PASS"
+    head = c.split("_")[0].split("(")[0].upper()
+    if len(head) == 2 and head[0] in "SV" and head[1].isdigit():
+        return "V" + head[1]
+    if head.startswith("A") and head[1:2].isdigit():      # S4 的 A4_* 码
+        return "V" + head[1]
+    if c.lower().startswith(_S7_DIMS):
+        return "V7"
+    return "UNKNOWN"
 
 
 # ════════════════════════════════════════════════════════════════════════
@@ -108,8 +140,7 @@ def reallocate(weights: dict, pass_stats: dict, alpha: float = 2.0,
         mass = {}
         for s in STRATA:
             h = (fail_hist or {}).get(s) or {}
-            m = sum(c for k, c in h.items()
-                    if str(k).split("_")[0].upper() in fixable)
+            m = sum(c for k, c in h.items() if stage_of(k) in fixable)
             mass[s] = float(m)
         tot_f = sum(mass.values())
         raw = {}
@@ -274,7 +305,7 @@ def score_records(pipe, cycle_dir: Path, entries: list) -> list[dict]:
 
 def run_cycle(engine, pipe, arm: str, items: list, cdir: Path,
               max_retries: int, cycle: int, predictor, seed_base: int,
-              skip_cnet: bool) -> dict:
+              skip_cnet: bool, retry_filter=None, retry_stats=None) -> dict:
     """round 0 = 全部目标点；后续 round 只重试上一轮失败的。
 
     A3 的差异：重试预算按预测 yield 分配——预测必失败的组不浪费重试额度。
@@ -311,6 +342,10 @@ def run_cycle(engine, pipe, arm: str, items: list, cdir: Path,
         for x in scored:
             x["round"] = rnd
         all_scored.extend(scored)
+        if retry_stats is not None and rnd > 0:
+            prev_code = {x["gid"]: x["failure_code"] for x in all_scored if x["round"] == rnd - 1}
+            for x in scored:
+                retry_stats.update(prev_code.get(x["gid"]), x["distance"], x["passed"])
         ok = [x for x in scored if x["passed"]]
         bad = [x for x in scored if not x["passed"]]
         for x in ok:
@@ -336,6 +371,19 @@ def run_cycle(engine, pipe, arm: str, items: list, cdir: Path,
         status = {x["sample_id"]: x for x in scored}
         pending = [it for it in pending
                    if not status.get(f"{it['gid']}_r{rnd}", {}).get("passed", False)]
+
+        # A4：失败码驱动——只重试「换种子可能改变结果」的失败（V6/V7 背景/条件决定，放弃）
+        if retry_filter is not None and pending and rnd < max_retries:
+            before = len(pending)
+            if retry_stats is not None:
+                pending = [it for it in pending
+                           if retry_stats.decide(status.get(f"{it['gid']}_r{rnd}", {}).get("failure_code"),
+                                                 it["distance"])]
+            else:
+                pending = [it for it in pending
+                           if retry_filter(status.get(f"{it['gid']}_r{rnd}", {}).get("failure_code"))]
+            if len(pending) < before:
+                print(f"  [cycle {cycle}] A4 retry filter: {before} → {len(pending)}", flush=True)
 
         # A3：按预测 yield 裁剪重试名单（预测无望的不再浪费 GPU）
         if arm == "A3" and predictor is not None and predictor.model is not None \
@@ -376,7 +424,7 @@ def run_cycle(engine, pipe, arm: str, items: list, cdir: Path,
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--arm", required=True, choices=["A1", "A2", "A3"])
+    ap.add_argument("--arm", required=True, choices=["A1", "A2", "A3", "A2U", "A4", "A4L", "A1G"])
     ap.add_argument("--cycles", type=int, default=4)
     ap.add_argument("--per-cycle", type=int, default=60)
     ap.add_argument("--max-retries", type=int, default=2)
@@ -387,12 +435,24 @@ def main() -> None:
 
     out = HERE / a.out
     out.mkdir(parents=True, exist_ok=True)
-    max_retries = 0 if a.arm == "A1" else a.max_retries
+    max_retries = 0 if a.arm in ("A1", "A1G") else a.max_retries
 
     print(f"[B] arm={a.arm} cycles={a.cycles} per_cycle={a.per_cycle} "
           f"max_retries={max_retries}", flush=True)
     engine = harness.load_engine()
     pipe = build_pipeline()
+
+    gate, retry_filter, retry_stats = None, None, None
+    if a.arm in ("A4", "A4L", "A1G"):
+        from v2_bg_gate import BackgroundGate
+        from loop.retry_policy import should_retry
+        # 与 V6 共用同一打分器实例 → 同一度量；阈值同步 θ_brisque
+        gate = BackgroundGate(scorer=pipe.s0.rgb.brisque_score,
+                              thr=pipe.get_thresholds()["brisque_thr"], margin=1.0)
+        retry_filter = should_retry if a.arm in ("A4", "A4L") else None
+        if a.arm == "A4L":
+            from loop.retry_policy import RetryStats
+            retry_stats = RetryStats(tau=float(os.environ.get("CDFF_RETRY_TAU", "0.35")))
 
     weights = uniform_weights()
     used_bg: set = set()
@@ -421,12 +481,43 @@ def main() -> None:
         items = plan_cycle(weights, a.per_cycle, rng, used_bg, k)
         print(f"[B] cycle {k}: {len(items)} targets", flush=True)
 
+        gate_log = None
+        if gate is not None:
+            # V2 背景闸门：同一场景内重抽背景，直到过闸（上限 30 次；仍不过则保留并记账）
+            tg = time.time()
+            n_chk = n_rej = n_stuck = 0
+            for it in items:
+                for _ in range(30):
+                    n_chk += 1
+                    r = gate.check(it["background"])
+                    if r.ok:
+                        break
+                    n_rej += 1
+                    it["background"] = _pick_bg(it["scene"], rng, used_bg)
+                else:
+                    n_stuck += 1
+            gate_log = {"checked": n_chk, "rejected": n_rej, "stuck": n_stuck,
+                        "thr": gate.thr - gate.margin, "sec": round(time.time() - tg, 1)}
+            print(f"  [cycle {k}] V2 bg gate: {gate_log}", flush=True)
+
         res = run_cycle(engine, pipe, a.arm, items, cdir, max_retries, k,
-                        predictor, a.seed * 99991, a.skip_cnet)
+                        predictor, a.seed * 99991, a.skip_cnet,
+                        retry_filter=retry_filter, retry_stats=retry_stats)
+        if retry_stats is not None:
+            res["retry_stats"] = retry_stats.snapshot()
+        if gate_log is not None:
+            res["bg_gate"] = gate_log
+            # 算力口径：闸门耗时计入每接受样本成本
+            res["sec_per_accepted_incl_gate"] = round(
+                (res["gen_sec"] + gate_log["sec"]) / max(res["n_accepted"], 1), 1)
         res["weights_used"] = {f"{s[0]}|{s[1]}": round(v, 5) for s, v in w_used.items()}
 
         # ── 反馈：累积历史 → 训练预测器（A3）+ 重分配采样权重（A2/A3）──
         ps = res.pop("per_sample")
+        # 升级：逐样本评分落盘（仅日志，不参与任何计算；供 C 线 θmax 标定 / 失败码统计）
+        with open(cdir / "scored.jsonl", "w", encoding="utf-8") as f:
+            for x in ps:
+                f.write(json.dumps(x, ensure_ascii=False, default=str) + "\n")
         hist.extend(ps)
         r0 = [x for x in ps if x.get("round") == 0]
         per_stratum = defaultdict(lambda: [0, 0])

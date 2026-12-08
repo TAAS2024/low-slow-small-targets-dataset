@@ -1,0 +1,21 @@
+{
+ "PASS": {
+  "n": 653,
+  "z_contrast_median": 0.858,
+  "weber_median": 0.147,
+  "std_ratio_median": 2.352
+ },
+ "V9": {
+  "n": 363,
+  "z_contrast_median": 0.46,
+  "weber_median": 0.151,
+  "std_ratio_median": 1.34
+ },
+ "V6": {
+  "n": 177,
+  "z_contrast_median": 1.107,
+  "weber_median": 0.118,
+  "std_ratio_median": 3.319
+ },
+ "definition": "z = |mean(box) - mean(ring)| / std(ring); ring = box dilated by max(w,h) minus box; grayscale [0,1]"
+}

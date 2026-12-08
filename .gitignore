@@ -76,3 +76,100 @@ experiments/**/*.pdf
 
 # ── 2026-12-02 补充：临时运行日志 ────────────────────────────────────
 _log_*.txt
+
+# ── 2026-12-08 补充：展示版瘦身（只保留最终代码与论文数字源）──────────
+# 一次性早期实验、过程可视化、运行状态与队列脚本
+_backup/
+experiments/p1/
+experiments/*.sh
+experiments/*.state
+experiments/*.out
+experiments/bcd/_backup/
+experiments/bcd/_logs*/
+experiments/bcd/*.bak_*
+experiments/bcd/*.png
+experiments/bcd/_reports/**/*.png
+
+# 下游检测实验：只留脚本与逐样本结果，数据集/权重/训练中间件不进库
+experiments/downstream/data/
+experiments/downstream/runs/
+experiments/downstream/runs_v2/
+experiments/downstream/arms/
+experiments/downstream/arms_v2*/
+experiments/downstream/logs/
+experiments/downstream/_backup/
+experiments/downstream/scripts/.cache/
+experiments/downstream/scripts/yolo26n.pt
+experiments/downstream/scripts/*.bak_*
+experiments/downstream/scripts/data/
+experiments/downstream/scripts/run_*.sh
+
+# 其余实验目录的运行日志与诊断图
+experiments/dataset_v9/_logs/
+experiments/dataset_v10/_logs/
+experiments/step_sweep/ab_fix/
+experiments/step_sweep/downscale/
+experiments/step_sweep/feather/
+experiments/step_sweep/full/
+experiments/chapter4_evaluator/input/
+experiments/chapter4_evaluator/output/figures/
+
+# bcd 一次性调试/诊断/归档记录（git 历史可追溯，不必留在展示版）
+experiments/bcd/ARCHIVED-RUNS-*.md
+experiments/bcd/HALO-FIX-*.md
+experiments/bcd/STATUS*.tsv
+experiments/bcd/failure_log.jsonl
+experiments/bcd/after_chain.sh
+experiments/bcd/diag_*.py
+experiments/bcd/fix_halo_offline.py
+experiments/bcd/measure_halo.py
+experiments/bcd/repair_manifests.py
+experiments/bcd/fill_section45.py
+experiments/bcd/make_paper_v9.py
+experiments/bcd/visual_*.py
+experiments/PAUSE-RESUME-*.md
+
+# bcd 新实验的逐帧生成图与逐样本日志（可由脚本重生成）
+experiments/bcd/**/*.jpg
+experiments/bcd/**/*.jpeg
+experiments/bcd/**/*.jsonl
+experiments/bcd/**/*.bak-*
+experiments/bcd/_auto_log_watch.sh
+experiments/bcd/_logs_v2/
+experiments/bcd/_pair_stats.json
+experiments/bcd/run_*.sh
+experiments/bcd/_reports/v10_*.txt
+experiments/bcd/_reports/_backup_*.md
+experiments/bcd/_reports/guard_evidence/
+experiments/dataset_v9/dataset_lss_v1/groups/
+experiments/step_sweep/_*.log
+experiments/step_sweep/_smoke/
+experiments/llm_eval/_*.log
+experiments/bcd/out_B0/_yolo_partial.json
+experiments/bcd/out_B0/contact_sheet.png
+
+# --- 论文最终结果之外的一切实验产物：本地保留，不入库 ---
+# 逐样本张量（117 个 npz）
+experiments/downstream/**/*.npz
+# eval_v2 / eval_dut 的过程版本（白名单文件已跟踪，ignore 不影响它们）
+experiments/downstream/eval_v2/*
+experiments/downstream/eval_dut/*
+# 各生成臂输出目录
+experiments/bcd/out_*/
+experiments/bcd/RESULTS.md
+# 旧版比较报告与一次性探针
+experiments/bcd/_reports/compare_v2.md
+experiments/bcd/_reports/compare_v3.md
+experiments/bcd/_reports/asset_manifest_v20.json
+experiments/bcd/_reports/exclude_queue_probe_*.json
+experiments/bcd/_reports/smoke_endpoints_*.json
+experiments/bcd/_reports/theta_max.json
+experiments/bcd/_reports/lora_diag/
+experiments/bcd/_reports/provenance_check/
+# 第四章评测输出
+experiments/chapter4_evaluator/output/
+# LLM 评测结果
+experiments/llm_eval/results.json
+experiments/llm_eval/runs.jsonl
+experiments/llm_eval/replication.json
+experiments/llm_eval/report.md

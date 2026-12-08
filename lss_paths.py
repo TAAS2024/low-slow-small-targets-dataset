@@ -75,6 +75,9 @@ SD15_PATH: Path = MODEL_DIR / "stable-diffusion-v1-5"
 CONTROLNET_DEPTH: Path = MODEL_DIR / "sd-controlnet-depth"
 CONTROLNET_SEG: Path = MODEL_DIR / "sd-controlnet-seg"
 LORA_PATH: Path = BEST_MODELS / "drn3_pocket_uav_v3_step2000.safetensors"
+# B 线：闭环微调后的适配器通过 LSS_LORA_PATH 注入（未设置时与 V23 完全一致）
+if os.environ.get("LSS_LORA_PATH"):
+    LORA_PATH = Path(os.environ["LSS_LORA_PATH"]).expanduser().resolve()
 
 # ── runtime artefacts (kept inside the archive) ───────────────────────────
 APP_DIR: Path = WORKSPACE / "app"

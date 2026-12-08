@@ -1,0 +1,450 @@
+[
+ {
+  "arm": "A1",
+  "targets": 240,
+  "attempts": 240,
+  "accepted": 121,
+  "quota": 0.5042,
+  "yield": 0.5042,
+  "r0": 0.5042,
+  "r0_pass": 121,
+  "r0_n": 240,
+  "att_per_acc": 1.98,
+  "gpu_sec_per_acc": 37.7,
+  "wasted_retries": 0,
+  "retry_success": {},
+  "r0_stage": {},
+  "far_share_acc": null,
+  "gate_rejected": null,
+  "gate_checked": null,
+  "per_cycle": [
+   [
+    33,
+    60
+   ],
+   [
+    28,
+    60
+   ],
+   [
+    29,
+    60
+   ],
+   [
+    31,
+    60
+   ]
+  ],
+  "z_quota_vs_A1": [
+   0.0,
+   1.0
+  ],
+  "z_yield_vs_A1": [
+   0.0,
+   1.0
+  ],
+  "z_r0_vs_A1": [
+   0.0,
+   1.0
+  ],
+  "criterion1": false
+ },
+ {
+  "arm": "A2",
+  "targets": 240,
+  "attempts": 442,
+  "accepted": 165,
+  "quota": 0.6875,
+  "yield": 0.3733,
+  "r0": 0.5208,
+  "r0_pass": 125,
+  "r0_n": 240,
+  "att_per_acc": 2.68,
+  "gpu_sec_per_acc": 55.8,
+  "wasted_retries": 64,
+  "retry_success": {
+   "V6": "0/63",
+   "V7": "0/1",
+   "V9": "40/138"
+  },
+  "r0_stage": {
+   "V9": 83,
+   "PASS": 125,
+   "V6": 32
+  },
+  "far_share_acc": 0.224,
+  "gate_rejected": null,
+  "gate_checked": null,
+  "per_cycle": [
+   [
+    47,
+    106
+   ],
+   [
+    38,
+    114
+   ],
+   [
+    41,
+    108
+   ],
+   [
+    39,
+    114
+   ]
+  ],
+  "z_quota_vs_A1": [
+   4.09,
+   0.0
+  ],
+  "z_yield_vs_A1": [
+   -3.31,
+   0.0009
+  ],
+  "z_r0_vs_A1": [
+   0.37,
+   0.7149
+  ],
+  "criterion1": false
+ },
+ {
+  "arm": "A3",
+  "targets": 240,
+  "attempts": 434,
+  "accepted": 164,
+  "quota": 0.6833,
+  "yield": 0.3779,
+  "r0": 0.5208,
+  "r0_pass": 125,
+  "r0_n": 240,
+  "att_per_acc": 2.65,
+  "gpu_sec_per_acc": 55.3,
+  "wasted_retries": 64,
+  "retry_success": {
+   "V6": "0/63",
+   "V7": "0/1",
+   "V9": "39/130"
+  },
+  "r0_stage": {
+   "V9": 83,
+   "PASS": 125,
+   "V6": 32
+  },
+  "far_share_acc": 0.22,
+  "gate_rejected": null,
+  "gate_checked": null,
+  "per_cycle": [
+   [
+    47,
+    106
+   ],
+   [
+    38,
+    112
+   ],
+   [
+    41,
+    104
+   ],
+   [
+    38,
+    112
+   ]
+  ],
+  "z_quota_vs_A1": [
+   4.0,
+   0.0001
+  ],
+  "z_yield_vs_A1": [
+   -3.18,
+   0.0015
+  ],
+  "z_r0_vs_A1": [
+   0.37,
+   0.7149
+  ],
+  "criterion1": false
+ },
+ {
+  "arm": "A2_failure",
+  "targets": 240,
+  "attempts": 443,
+  "accepted": 167,
+  "quota": 0.6958,
+  "yield": 0.377,
+  "r0": 0.5042,
+  "r0_pass": 121,
+  "r0_n": 240,
+  "att_per_acc": 2.65,
+  "gpu_sec_per_acc": 55.2,
+  "wasted_retries": 64,
+  "retry_success": {
+   "V6": "0/63",
+   "V7": "0/1",
+   "V9": "46/139"
+  },
+  "r0_stage": {
+   "V9": 87,
+   "PASS": 121,
+   "V6": 32
+  },
+  "far_share_acc": 0.24,
+  "gate_rejected": null,
+  "gate_checked": null,
+  "per_cycle": [
+   [
+    47,
+    106
+   ],
+   [
+    40,
+    110
+   ],
+   [
+    43,
+    108
+   ],
+   [
+    37,
+    119
+   ]
+  ],
+  "z_quota_vs_A1": [
+   4.29,
+   0.0
+  ],
+  "z_yield_vs_A1": [
+   -3.21,
+   0.0013
+  ],
+  "z_r0_vs_A1": [
+   0.0,
+   1.0
+  ],
+  "criterion1": false
+ },
+ {
+  "arm": "A2U",
+  "targets": 240,
+  "attempts": 449,
+  "accepted": 162,
+  "quota": 0.675,
+  "yield": 0.3608,
+  "r0": 0.5042,
+  "r0_pass": 121,
+  "r0_n": 240,
+  "att_per_acc": 2.77,
+  "gpu_sec_per_acc": 48.3,
+  "wasted_retries": 64,
+  "retry_success": {
+   "V6": "0/63",
+   "V7": "0/1",
+   "V9": "41/145"
+  },
+  "r0_stage": {
+   "V9": 87,
+   "PASS": 121,
+   "V6": 32
+  },
+  "far_share_acc": 0.228,
+  "gate_rejected": null,
+  "gate_checked": null,
+  "per_cycle": [
+   [
+    47,
+    106
+   ],
+   [
+    36,
+    119
+   ],
+   [
+    39,
+    113
+   ],
+   [
+    40,
+    111
+   ]
+  ],
+  "z_quota_vs_A1": [
+   3.8,
+   0.0001
+  ],
+  "z_yield_vs_A1": [
+   -3.64,
+   0.0003
+  ],
+  "z_r0_vs_A1": [
+   0.0,
+   1.0
+  ],
+  "criterion1": false
+ },
+ {
+  "arm": "A1G",
+  "targets": 240,
+  "attempts": 240,
+  "accepted": 143,
+  "quota": 0.5958,
+  "yield": 0.5958,
+  "r0": 0.5958,
+  "r0_pass": 143,
+  "r0_n": 240,
+  "att_per_acc": 1.68,
+  "gpu_sec_per_acc": 29.2,
+  "wasted_retries": 0,
+  "retry_success": {},
+  "r0_stage": {
+   "V9": 96,
+   "PASS": 143,
+   "V7": 1
+  },
+  "far_share_acc": 0.273,
+  "gate_rejected": 43,
+  "gate_checked": 283,
+  "per_cycle": [
+   [
+    36,
+    60
+   ],
+   [
+    39,
+    60
+   ],
+   [
+    33,
+    60
+   ],
+   [
+    35,
+    60
+   ]
+  ],
+  "z_quota_vs_A1": [
+   2.02,
+   0.0435
+  ],
+  "z_yield_vs_A1": [
+   2.02,
+   0.0435
+  ],
+  "z_r0_vs_A1": [
+   2.02,
+   0.0435
+  ],
+  "criterion1": true
+ },
+ {
+  "arm": "A4",
+  "targets": 240,
+  "attempts": 398,
+  "accepted": 189,
+  "quota": 0.7875,
+  "yield": 0.4749,
+  "r0": 0.5958,
+  "r0_pass": 143,
+  "r0_n": 240,
+  "att_per_acc": 2.11,
+  "gpu_sec_per_acc": 46.5,
+  "wasted_retries": 0,
+  "retry_success": {
+   "V9": "46/158"
+  },
+  "r0_stage": {
+   "V9": 96,
+   "PASS": 143,
+   "V7": 1
+  },
+  "far_share_acc": 0.307,
+  "gate_rejected": 43,
+  "gate_checked": 283,
+  "per_cycle": [
+   [
+    50,
+    100
+   ],
+   [
+    47,
+    95
+   ],
+   [
+    48,
+    100
+   ],
+   [
+    44,
+    103
+   ]
+  ],
+  "z_quota_vs_A1": [
+   6.49,
+   0.0
+  ],
+  "z_yield_vs_A1": [
+   -0.72,
+   0.4733
+  ],
+  "z_r0_vs_A1": [
+   2.02,
+   0.0435
+  ],
+  "criterion1": false
+ },
+ {
+  "arm": "A4L",
+  "targets": 240,
+  "attempts": 319,
+  "accepted": 170,
+  "quota": 0.7083,
+  "yield": 0.5329,
+  "r0": 0.5958,
+  "r0_pass": 143,
+  "r0_n": 240,
+  "att_per_acc": 1.88,
+  "gpu_sec_per_acc": 33.0,
+  "wasted_retries": 0,
+  "retry_success": {
+   "V9": "27/79"
+  },
+  "r0_stage": {
+   "V9": 96,
+   "PASS": 143,
+   "V7": 1
+  },
+  "far_share_acc": 0.247,
+  "gate_rejected": 43,
+  "gate_checked": 283,
+  "per_cycle": [
+   [
+    48,
+    94
+   ],
+   [
+    47,
+    83
+   ],
+   [
+    37,
+    70
+   ],
+   [
+    38,
+    72
+   ]
+  ],
+  "z_quota_vs_A1": [
+   4.58,
+   0.0
+  ],
+  "z_yield_vs_A1": [
+   0.67,
+   0.5007
+  ],
+  "z_r0_vs_A1": [
+   2.02,
+   0.0435
+  ],
+  "criterion1": false
+ }
+]

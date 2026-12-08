@@ -445,7 +445,11 @@ class LoraInpainterV7:
 
     def _merge_lora(self):
         """把 kohya 格式 LoRA 折叠进共享 UNet（实现见 generator/lora_loader.py）."""
-        merge_lora_into_unet(self.pipe_txt.unet, LORA_PATH)
+        # B 线：允许实例级覆盖（闭环微调后 unload → 设 lora_path → load 重建）
+        path = getattr(self, "lora_path", None) or LORA_PATH
+        print(f"  LoRA file: {path}")
+        merge_lora_into_unet(self.pipe_txt.unet, path)
+        self.lora_path = str(path)
         self._lora_merged = True
 
     # ═══════════════════════════════════════════════════════════
@@ -896,16 +900,32 @@ class LoraInpainterV7:
         gn = gen_neg or build_gen_prompt(time_of_day)[1]
         out = {}
 
-        # ── Step 1: LoRA 生成 ──
-        print("Step 1: LoRA gen 512² ...")
-        t0 = time.time()
-        drone_full = self._generate(gen_seed, gen_steps, guidance, gp, gn)
+        # ── Step 1+2: LoRA 生成 → rembg（B 线：可选原图闸门 + 有界重抽）──
+        # raw_gate 由实验层注入（callable(drone_full, drone_rgba) -> (ok, code)），
+        # 生成端只拿到「过/不过」，看不到判据实现（05 规范 §2）。
+        # 未注入时 max_tries=1，行为与 V23 逐位一致。
+        gate = getattr(self, "raw_gate", None)
+        max_tries = int(getattr(self, "raw_gate_tries", 4)) if gate else 1
+        gate_log = []
+        drone_rgba = bbox = drone_clean_arr = drone_full = None
+        for k in range(max_tries):
+            seed_k = int(gen_seed) + k * 7_777
+            print(f"Step 1: LoRA gen 512² (try {k}, seed={seed_k}) ...")
+            t0 = time.time()
+            drone_full = self._generate(seed_k, gen_steps, guidance, gp, gn)
+            print(f"  done ({time.time() - t0:.1f}s)")
+            print("Step 2: rembg + dilate ...")
+            drone_rgba, bbox, drone_clean_arr = self._extract_drone(drone_full)
+            if gate is None:
+                break
+            ok, code = gate(drone_full, drone_rgba)
+            gate_log.append({"seed": seed_k, "ok": bool(ok), "code": code})
+            if ok:
+                break
+            print(f"  [raw_gate] reject: {code}")
         out["drone_full"] = drone_full
-        print(f"  done ({time.time() - t0:.1f}s)")
-
-        # ── Step 2: rembg + dilate ──
-        print("Step 2: rembg + dilate ...")
-        drone_rgba, bbox, drone_clean_arr = self._extract_drone(drone_full)
+        out["raw_gate_log"] = gate_log
+        out["gen_seed_used"] = gate_log[-1]["seed"] if gate_log else int(gen_seed)
         if drone_rgba is None:
             return {"result": background_bgr, **out}
         out["drone_clean_arr"] = drone_clean_arr

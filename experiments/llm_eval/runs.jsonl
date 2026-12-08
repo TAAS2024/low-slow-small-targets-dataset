@@ -1,3 +1,0 @@
-{"timestamp": "2026-10-01 17:29:51", "n": 100, "n_invalid": 0, "joint_accuracy": 0.9850107066381156, "complete_match_rate": 0.93, "template_joint_accuracy": 0.8501070663811563, "latency_mean": 0.9849451351165771}
-{"timestamp": "2026-10-01 17:30:15", "n": 100, "n_invalid": 0, "joint_accuracy": 0.9850107066381156, "complete_match_rate": 0.93, "template_joint_accuracy": 0.8501070663811563, "latency_mean": 0.9851823687553406}
-{"timestamp": "2026-10-01 17:30:39", "n": 100, "n_invalid": 0, "joint_accuracy": 0.9850107066381156, "complete_match_rate": 0.93, "template_joint_accuracy": 0.8501070663811563, "latency_mean": 1.1014863324165345}

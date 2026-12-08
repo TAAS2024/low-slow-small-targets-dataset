@@ -112,6 +112,11 @@ class Engine:
                 "composite": r.get("composite"),
                 "actual_px": r.get("actual_px"),
                 "skip_cnet": kw.get("skip_cnet", False),
+                # B 线：原图闸门重抽后真正使用的种子 + 闸门日志
+                "gen_seed_used": r.get("gen_seed_used", kw.get("gen_seed")),
+                "raw_gate_log": r.get("raw_gate_log") or [],
+                "blend_strength": kw.get("blend_strength"),
+                "blend_steps": kw.get("blend_steps"),
             }
             return r
 
@@ -368,6 +373,7 @@ def generate_batch(engine: Engine, items: list[dict], out_dir: str | Path,
                 use_lora=bool(it.get("use_lora", True)),
                 cnet_scales=tuple(it.get("cnet_scales", (0.85, 0.85))),
                 blend_strength=float(it.get("blend_strength", 0.65)),
+                blend_steps=int(it.get("blend_steps", 15)),
             )
         except Exception:
             traceback.print_exc()
@@ -460,6 +466,13 @@ def generate_batch(engine: Engine, items: list[dict], out_dir: str | Path,
             "action": it["action"],
             "dval": cap.get("dval"),
             "gen_seed": cap.get("gen_seed"),
+            "gen_seed_used": cap.get("gen_seed_used"),
+            "raw_gate_log": cap.get("raw_gate_log"),
+            "blend_strength": cap.get("blend_strength"),
+            "blend_steps": cap.get("blend_steps"),
+            "detail_spec": os.environ.get("BCD_CNET_DETAIL", ""),
+            "adapter_hash": getattr(engine, "adapter_hash", None),
+            "fix_params_version": it.get("fix_params_version"),
             "blend_seed": cap.get("blend_seed"),
             "skip_cnet": skip_cnet,
             "sec": round(sec, 2),

@@ -151,7 +151,7 @@ def inspect_lora(path: str | Path) -> dict:
 # ══════════════════════════════════════════════════════════════════════════
 
 def merge_lora_into_module(model, state: dict, prefix: str = PREFIX_UNET,
-                           verbose: bool = True) -> int:
+                           verbose: bool = True, scale: float = 1.0) -> int:
     """Add every folded adapter delta into ``model``'s parameters in place.
 
     Returns the number of parameters that actually received an update. Shape
@@ -160,6 +160,9 @@ def merge_lora_into_module(model, state: dict, prefix: str = PREFIX_UNET,
     is used when that is what fits.
     """
     deltas = kohya_deltas(state, prefix=prefix)
+    if scale != 1.0:
+        # scale≠1 只用于强度扫描；热替换/回滚走 weight_swap 的参数快照（逐位精确）
+        deltas = {k: v * float(scale) for k, v in deltas.items()}
     merged = 0
     for param_name, param in model.named_parameters():
         base = param_name.replace(".weight", "").replace(".bias", "")
@@ -171,23 +174,26 @@ def merge_lora_into_module(model, state: dict, prefix: str = PREFIX_UNET,
             continue
         delta = delta.to(param.device, param.dtype)
         if delta.shape == param.data.shape:
-            param.data += delta
-            merged += 1
+            d = delta
         elif param.data.dim() == 4 and delta.dim() == 2:
-            param.data += delta.reshape(param.data.shape)
-            merged += 1
+            d = delta.reshape(param.data.shape)
         elif delta.T.shape == param.data.shape:
-            param.data += delta.T
-            merged += 1
+            d = delta.T
+        else:
+            continue
+        param.data += d          # 与原实现逐位一致（scale=1 时）
+        merged += 1
     if verbose:
         print(f"  LoRA merged ({prefix}): {merged}/{len(deltas)}")
     return merged
 
 
-def merge_lora_into_unet(unet, path: str | Path, verbose: bool = True) -> int:
+def merge_lora_into_unet(unet, path: str | Path, verbose: bool = True,
+                         scale: float = 1.0) -> int:
     """Convenience wrapper: read the adapter, merge the UNet half into ``unet``."""
     state = load_lora_state_dict(path)
-    return merge_lora_into_module(unet, state, prefix=PREFIX_UNET, verbose=verbose)
+    return merge_lora_into_module(unet, state, prefix=PREFIX_UNET, verbose=verbose,
+                                  scale=scale)
 
 
 def merge_lora_into_text_encoder(text_encoder, path: str | Path,

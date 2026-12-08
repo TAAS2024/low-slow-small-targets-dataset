@@ -1,0 +1,79 @@
+{
+ "weights": "/mnt/d/learning/ObsidianVault/Paper-\u4f4e\u6162\u5c0f\u6570\u636e\u96c6\u751f\u6210\u67b6\u6784/0-workspace/experiments/downstream/runs_v2/A0_s0/weights/last.pt",
+ "iou": 0.3,
+ "conf": 0.1,
+ "res": {
+  "a1_rand": {
+   "tiers": {
+    "tiny": [
+     68,
+     533
+    ],
+    "small": [
+     55,
+     158
+    ],
+    "medium": [
+     52,
+     110
+    ],
+    "large": [
+     140,
+     399
+    ]
+   },
+   "total": [
+    315,
+    1200
+   ]
+  },
+  "a_sd": {
+   "tiers": {
+    "tiny": [
+     74,
+     466
+    ],
+    "small": [
+     68,
+     139
+    ],
+    "medium": [
+     49,
+     97
+    ],
+    "large": [
+     117,
+     349
+    ]
+   },
+   "total": [
+    308,
+    1051
+   ]
+  },
+  "a1_cp": {
+   "tiers": {
+    "tiny": [
+     179,
+     584
+    ],
+    "small": [
+     200,
+     424
+    ],
+    "medium": [
+     95,
+     165
+    ],
+    "large": [
+     19,
+     27
+    ]
+   },
+   "total": [
+    493,
+    1200
+   ]
+  }
+ }
+}

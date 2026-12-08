@@ -4,7 +4,9 @@ English | [中文](README_CN.md)
 
 A synthetic data generation framework for low-slow-small (LSS) aerial targets, built on a generator and an independent validator wired into a closed feedback loop. Every sample has its target position, scale and bounding box fixed before rendering, and verified afterwards by an independent validator.
 
-Paper: *CDFF: A Closed-Loop Data Flywheel Framework with Staged Validation for Controllable LSS Aerial Target Synthesis* (under review, Neurocomputing).
+> **Naming note.** The framework is documented as **CASF — Condition-driven Auditable Synthesis Framework**. `CDFF` (Closed-loop Data Flywheel Framework) is the internal code name and is kept in directory names, module names and manifest fields so that existing experiment outputs remain interpretable.
+
+Paper: *CASF — Condition-driven Auditable Synthesis Framework for Controllable LSS Aerial Target Dataset Synthesis* (manuscript in preparation; target venue: Big Data Research).
 
 ---
 
@@ -63,22 +65,33 @@ The loop routes failures back to the module that produced them, under three para
 ├── generator/
 │   ├── lora_inpainter_v7.py        # M4/M5 LoRA synthesis + repaint
 │   ├── lora_loader.py              # LoRA load / inspect / merge (kohya format)
+│   ├── gap_condition.py            # coverage-gap conditioned rendering
 │   └── rgb2ir_converter.py         # M6 RGB → pseudo-IR
 ├── validator/                      # V1–V9
 │   ├── v1_json_validator.py
 │   ├── v2_transformer_validator.py
+│   ├── v2_bg_gate.py               # background gate (ablation arms)
 │   ├── v3_controlnet_validator.py
 │   ├── v4_lora_validator.py
+│   ├── v4_raw_gate.py              # raw-image gate (ablation arms)
 │   ├── v5_ir_validator.py
 │   ├── v6_quality/                 # perceptual quality + IR signal
 │   ├── v7_consistency/             # size / lighting / IR box / cross-modal
 │   │   └── test_s7_tristate.py     # regression: PASS/FAIL/SKIP must not blur
+│   ├── hdu/                        # hard-example mining: features/utility/selector/critic
 │   ├── v8_trajectory_validator.py
 │   └── v9_detection_validator.py
 ├── loop/
 │   ├── validator_pipeline.py       # S6→S9 short-circuit chain
 │   ├── failure_buffer.py           # buffer and threshold trigger
-│   └── trainable_classifier.py     # paradigm A classifier
+│   ├── trainable_classifier.py     # paradigm A classifier
+│   ├── router.py                   # failure code → repair action
+│   ├── retry_policy.py             # Beta posterior per (stage, distance band)
+│   ├── param_controller.py         # π re-allocation
+│   ├── fine_tuner.py               # incremental adapter fine-tuning
+│   ├── weight_swap.py              # adapter hot-swap, file_hash guarded
+│   ├── heldout_guard.py            # reward-hacking guard on the held-out set
+│   └── ratchet.py                  # θ ratchet + θmax calibration
 ├── training/                       # target LoRA: recipe + trainer + notes
 │   ├── train_lora.py               # diffusers+PEFT trainer, exports kohya keys
 │   ├── README.md                   # recipe as recorded in the released adapter
@@ -93,8 +106,19 @@ The loop routes failures back to the module that produced them, under three para
 │   ├── build_quickstart.py
 │   └── smoke_run.py                # executes every cell without weights
 ├── tests/
-│   └── test_lora_loader.py         # key translation + merge numerics
+│   ├── test_lora_loader.py         # key translation + merge numerics
+│   ├── test_geometry_lss.py        # box/scale geometry, no weights needed
+│   ├── test_reallocate_modes.py    # π re-allocation
+│   ├── test_closed_loop_parts.py   # router / retry / swap / ratchet
+│   └── test_a4_gate_retry.py       # gate + retry interaction
 ├── experiments/                    # reproduction scripts and summaries
+│   ├── bcd/                        # closed loop, ablations, fusion sweeps
+│   ├── downstream/                 # detector training and per-arm evaluation
+│   ├── chapter4_evaluator/         # standalone analysis of generated pairs
+│   ├── llm_eval/                   # LLM parser vs template parser
+│   ├── step_sweep/                 # repaint-quality sweep (D1–D8)
+│   ├── dataset_v9/                 # dataset build record, 200 groups × 10 frames
+│   └── dataset_v10/                # closed-loop dataset v10
 ├── THIRD_PARTY_LICENSES.md         # every third-party licence and its effect
 └── NOTICE                          # attribution, incl. the base-model licence
 ```
@@ -128,6 +152,19 @@ The loop routes failures back to the module that produced them, under three para
 | V9 detection | `validator/v9_detection_validator.py` | 3 | `S9_*` |
 
 Loop components: `failure_buffer.py` (accumulation and threshold), `validator_pipeline.py` (short-circuit chain), `trainable_classifier.py` (paradigm A).
+
+| Loop stage | File | Role |
+|---|---|---|
+| failure routing | `loop/router.py` | maps a failure code to a repair action |
+| retry policy | `loop/retry_policy.py` | Beta posterior per (stage, distance band) |
+| parameter control | `loop/param_controller.py` | π re-allocation over generation parameters |
+| incremental tuning | `loop/fine_tuner.py` | fine-tunes the target adapter on the accepted batch |
+| adapter hot-swap | `loop/weight_swap.py` | swaps the active adapter, guarded by `file_hash` |
+| held-out guard | `loop/heldout_guard.py` | rejects cycles that overfit a proxy metric on the held-out set |
+| θ ratchet | `loop/ratchet.py` | monotone threshold schedule and θmax calibration |
+| gap conditioning | `generator/gap_condition.py` | renders against an explicit coverage-gap condition |
+| hard-case mining | `validator/hdu/` | hard-example mining: features, utility, selector, critic |
+| ablation gates | `validator/v2_bg_gate.py`, `validator/v4_raw_gate.py` | background gate / raw-image gate used by the ablation arms |
 
 V7 reports each dimension in one of three states — `PASS`, `FAIL`, `SKIP` — and the last one is not a pass: a dimension with no usable input is recorded as `SKIP` and excluded from the verdict, and a sample with no evaluated dimension at all is `SKIP` rather than accepted. `python validator/v7_consistency/test_s7_tristate.py` checks this without any model weights.
 
@@ -189,9 +226,8 @@ python validator/v7_consistency/consistency_validator.py IMG.png --gt gt.json --
 python validator/v8_trajectory_validator.py traj.json
 python validator/v9_detection_validator.py IMG.png --gt bboxes.json --model yolov8x.pt
 
-# recompute every table in the paper from the per-sample records (51 assertions, 51 pass in a fresh
-# clone; 53 with the background pool on disk — the pool itself is not redistributed)
-python experiments/bcd/_reports/scripts/audit_tables_v20.py
+# The per-sample table audit (audit_tables_v20.py) needs the 117 per-sample tensors, which are not
+# redistributed; see experiments/bcd/_reports/README.md for how it runs on the authors' machine.
 
 # LoRA: inspect an adapter, then train one
 python generator/lora_loader.py path/to/adapter.safetensors
@@ -247,27 +283,67 @@ Two box conventions coexist: `rgb_bbox` and `ir_bbox` are normalised `[cx, cy, w
 
 ## 8. Results
 
-The benchmark is 300 visible and pseudo-infrared pairs, stratified over nine scene categories, five diurnal phases and five weather classes, with all 300 conditioning tuples unique:
+**What is published here is the code plus the summary tables of the final paper version.** The 117 per-sample tensors (`.npz`), the per-arm intermediate runs (`experiments/bcd/out_*`), the 37,852-image background pool and the fine-tuned LoRA adapter are not redistributed; every table below is regenerated by the scripts in `experiments/` from data that stays on the authors' machine.
 
-| Metric | Value |
-|---|---|
-| Position error E_pos | 1.226 ± 0.448 px |
-| Scale error E_scale | 0.028 ± 0.021 |
-| IoU | 0.706 ± 0.126 |
-| Share at IoU ≥ 0.5 | 94.0% |
-| BRISQUE | 20.55 |
-| Acceptance rate | 88.3% |
-| Generation time per pair | 14.58 s |
+### 8.1 Downstream detection, five seeds (s0-s4)
 
-On the value of the chain over a scalar criterion: across 302 composites, the BRISQUE threshold alone accepts 267 (88.4%), while the V6→V7→V9 chain accepts 161 (53.3%), agreeing on 158. That pool is `out_E2/metrics.json`: the 300 main-benchmark samples plus the same hard case (a0149, target 20 px at 180 m) from the repaint and paste arms — merged because it passes the scalar threshold while the chain rejects it, which moves the Jaccard index *down* from 0.590 to 0.585, so the pooling is not a selection effect. Of the 109 composites the scalar threshold admits and the chain rejects, 108 carry the undetectable-target code and one fails the visible-quality stage, so the 40.8% gap measures detector saliency on targets a few dozen pixels wide rather than gross image defects. `audit_tables_v20.py` recomputes every table from those per-sample records and asserts each cell; it currently passes 51/51 in a fresh clone and 53/53 where the background pool is on disk, the two extra assertions being the pool census. The background pool itself (37,852 images) is not in this repository, so for Table 2 the scene rows stay unasserted, and `audit_v20.py` is an author-side tool that needs the paper's .docx source and is not a repository-internal entry point.
-**Ablations E1–E3.** E1 compares marker injection against hard paste on 150 paired targets and is a null result on geometry and no-reference quality (position error 1.241 against 1.241 px, IoU 0.706 against 0.706, BRISQUE 20.67 against 20.64); the one resolved difference is the local contrast ratio (1.338 against 1.655, paired p = 4.9e-05). E2 asks whether both geometric conditions are required, regenerating 100 paired targets under dual, depth-only, segmentation-only and two intermediate segmentation scales. Alignment and global quality are identical across those arms by construction — coordinate, scale and marker geometry are fixed upstream of the generative model — and the arms separate only in boundary fusion: dual is worse than depth-only (boundary-gradient excess 2.286 against 2.114, paired p = 1.1e-05) and better than segmentation-only (2.316, p = 0.006, uncorrected). With the depth branch held at 0.85, lowering the segmentation scale to 0.60 and 0.40 moves the excess to 2.276 and 2.249 (p = 0.525 and 0.149), which is monotonic but shallow: the segmentation weight accounts for 0.037 of the 0.172 gap to depth alone, so over-constraint is not the source. E3 disables the adapter and leaves placement untouched (1.252 against 1.249 px, p = 0.53), while box IoU moves from 0.706 to 0.744 (p = 9.0e-04, rank-biserial r = 0.33) and tracks the silhouette the adapter renders, since the reference box is fixed upstream by marker injection. Records: `out_E1_fusion`, `out_E4_both`, `out_E4_depth`, `out_E4_seg`, `out_E4_d85s60`, `out_E4_d85s40`, `out_E4sweep_fusion`.
+`experiments/downstream/eval_v2/multiseed_session_last_s01234_p0final_anti.json` (Anti-UAV test, in-domain) and `experiments/downstream/eval_dut/multiseed_session_last_s01234_p0final_dut.json` (DUT Anti-UAV, cross-domain). Each arm adds 600 synthetic samples to the same 2,286 real frames and trains YOLOv8n for 60 epochs at 640 px, taking the last checkpoint.
 
-Section 4.5 of the paper reports twelve paired tests, two-sided. Under a Bonferroni threshold of 0.05/12 = 4.2e-03 three results remain resolved — the repaint boundary effect (p = 4.9e-05), dual against depth-only (p = 1.1e-05) and the adapter's shift in box IoU (p = 9.0e-04). The remainder are exploratory and are read as such in the paper.
+| Arm | Anti-UAV AP50 | DUT AP50 |
+|:--|:--|:--|
+| A0 (real only) | 0.9060 +/- 0.0077 | 0.2191 +/- 0.0217 |
+| A1 (CASF copy-paste) | 0.9340 | 0.3776 +/- 0.0200 |
+| A2 (CASF, seed-sensitive retry) | 0.9393 | 0.3734 |
+| A2nf (no retry) | 0.9402 | 0.3628 +/- 0.0253 |
+| A2GR (coverage-gap re-render) | 0.9394 +/- 0.0048 | 0.3289 +/- 0.0246 |
 
-**Closed-loop regimes.** Three regimes ran for four cycles of 60 target points (`out_B_A1`, `out_B_A2`, `out_B_A3`). A1 leaves the loop open and holds 0.567–0.583 per-attempt acceptance, 138 of 240 points (57.5%). A2 reallocates the sampling budget after every cycle: the 40 strata are the cells of the sampling grid over slant distance and weather, each weight is multiplied by the ratio of that stratum's smoothed pass rate to the global pass rate, smoothed as (passes + 2) / (attempts + 4), floored at 30% of a uniform share and renormalised. It completes 172 of 240 points (71.7%) at 720 attempts; A3 adds a learned stratum-yield predictor, a logistic model over distance and weather that drops a point from the second and third draws when the predicted pass probability falls below 0.15, and completes the same 172 at 704 attempts. Over four cycles the weights move from 40 equal strata (max/min = 1.00) to a 6.15-fold spread, and the cost per accepted sample rises from 30.9 s (A1) to 74.7 s (A2) and 84.9 s (A3). The loop therefore acts on which strata fill the quota, not on how well a sample renders: the parameter-update paths are gated by buffer capacities of 50, 30 and 20 that four cycles of 60 points rarely reach, and BRISQUE and IoU do not improve monotonically across the cycles. A composition caveat applies — the final validation stage requires a detector to localise every ground-truth box and 71% of A1 rejections carry the undetectable-target code, so loop-accepted samples are a detector-selected subset, and evaluating a detector of the same family on it is circular.
+| Contrast | In-domain (pp) | Cross-domain (pp) | Verdict |
+|:--|:--|:--|:--|
+| A1 - A0 | +2.80, boot [1.02, 4.96] | +15.85, boot [11.63, 20.23] | improves both |
+| A2 - A0 | +3.33 | +15.42 | improves both |
+| A2 - A2nf | -0.09 n.s. | +1.06, boot [0.30, 1.81], t [-2.50, 4.62] | n.s. (H6 not supported) |
+| A2 - A1 | +0.53 n.s. | -0.42 n.s. | tie |
+| A2GR - A2nf | -0.08 n.s. | -3.39, t [-5.02, -1.76] | degrades cross-domain |
 
+### 8.2 Controls (three seeds) and size strata
 
-A boundary on the evidence: the experiments characterise the **generation process** — whether the target lands at the requested position and scale, and whether defective samples are caught — not the utility of the product. No detector was trained on CDFF output and evaluated on real imagery, so nothing here supports a claim of improved detection accuracy.
+`eval_*/multiseed_session_last_s012_final_*` and `eval_*/multiseed_session_last_s012_p2_*`.
+
+| Arm | Anti-UAV AP50 | DUT AP50 |
+|:--|:--|:--|
+| A0dup (2x real, no synthetic) | 0.9044 | 0.1892 |
+| Atgt (tiny-forced, short side 4-16 px) | 0.9211 | 0.3110 |
+| A1rand (random background and position) | 0.9272 | 0.4484 +/- 0.0392 |
+| Asd (vanilla SD inpaint, no gate) | 0.9400 | 0.3032 +/- 0.0079 |
+
+Cross-domain size strata (`strata_bdr_core.md`, `strata_final.md`, `strata_a2gr_s01234.md`; percentage points; tiny < 16 px, small 16-24, medium 24-32, large > 32):
+
+| Contrast | tiny | small | medium | large |
+|:--|--:|--:|--:|--:|
+| A1 - A0 | +29.2 | +4.7 | -3.5 | -14.8 |
+| A2 - A0 | +30.7 | +6.4 | +0.4 | -16.2 |
+| A2GR - A2nf | -13.70 | +9.26 | +13.75 | +11.86 |
+| Atgt - A1 | +3.94 | -9.76 | -25.19 | -18.48 |
+| A1 - A1rand | +0.1 | +0.57 | -4.15 | -26.5 |
+
+A1 and A2 transfer almost entirely through the tiny band; the coverage-gap arm recovers small, medium and large at the price of tiny; A1rand beats A1 cross-domain because it samples short sides up to 96 px while the planner caps them at 35 px, and DUT has 27% of its boxes above 32 px.
+
+### 8.3 Generation cost
+
+`experiments/bcd/_reports/compare_v4.md`: 240 target points per arm, seed 0, p is a two-proportion z-test against G0.
+
+| Arm | Gate | Retry | Attempts | Accepted | Yield | GPU-s per accepted |
+|:--|:--|:--|--:|--:|--:|--:|
+| G0 | - | - | 240 | 121 | 0.504 | 37.7 |
+| G-R | - | uniform + re-allocation | 442 | 165 | 0.373 | 55.8 |
+| G-RU | - | same | 449 | 162 | 0.361 | 48.3 |
+| G-GR | yes | seed-sensitive only | 398 | 189 | 0.475 | 46.5 |
+| G-GRs | yes | adaptive tau | 319 | 170 | 0.533 | 33.0 |
+| G-G | yes | - | 240 | 143 | 0.596 | 29.2 |
+
+Only G-G clears G0 significantly (+9.2 pp yield, -23% cost, p = 0.0435). Retrying quality failures is worthless: the BRISQUE background gate is decided before rendering and recovers 0 of 63, so the routing rule is gate first and retry only seed-sensitive failures.
+
+**What the evidence does and does not support.** These measurements characterise the generation process: whether the target lands at the requested position and scale, whether defective samples are caught, and what the loop costs. They do not establish a general gain in detection accuracy. The cross-domain gain is size-specific, the coverage-gap arm degrades the tiny band, and the pre-registered hypotheses H3 (A1 >= A1rand) and H6 (A2 > A2nf cross-domain) are not supported and are reported as such.
 
 ---
 
@@ -276,18 +352,18 @@ A boundary on the evidence: the experiments characterise the **generation proces
 - **Scale is checked against the declared value, and the physical projection is off by default.** The generator fixes the footprint analytically from the declared range (Eq. 3), and V7 compares the realised box against that same declared value (`check_alignment`, `expected_px`). The alternative physical projection — real airframe dimensions and a 60° FOV — is still in the file as an opt-in only (`physical_fallback=True`, `--physical-fallback`); it differs from the 1/d placement geometry by roughly an order of magnitude, so it is not usable as a gate. A dimension with no input is recorded as `SKIP`, never as a pass. The `alignment_tolerance` default of 0.50 is the runtime configuration that produced the reported acceptance figures; tightening it changes those numbers.
 - The three-way failure-buffer routing and the "threshold rollback when batch acceptance drops below 10%" rule are design constraints. The buffer itself and stage-wise short-circuiting are implemented; the routing scheduler and rollback are not.
 - V9 uses a COCO-pretrained YOLOv8x, whose class list contains no aerial target. It serves as a downstream saliency proxy, not as evidence of detection accuracy.
-- The closed loop adapts the sampling budget, not the generator. Over four cycles the parameter-update paths, gated by buffer capacities of 50, 30 and 20, were never reached, and BRISQUE and IoU do not improve monotonically; the measured effect is quota completion from 57.5% to 71.7% at 2.4 times the cost per accepted sample.
-- Three of the twelve paired comparisons in §4.5 survive a Bonferroni threshold of 0.05/12 = 4.2e-03. The others are uncorrected single-comparison values and are read as exploratory.
-- The E2 arms are identical in alignment and global quality by construction, so that table cannot show a conditioning effect on placement; the comparison is only informative through the boundary-fusion metrics.
+- The closed loop adapts the sampling budget, not the generator. Within the four-cycle runs the parameter-update paths, gated by buffer capacities of 50, 30 and 20, were never reached, so what the loop buys is the yield and cost gap in §8.3: G-G completes 143 of 240 points against 121 for G0, at 29.2 rather than 37.7 GPU-s per accepted sample. Retrying quality failures does not help, because the BRISQUE verdict for a given background is decided before rendering.
+- The cross-domain gain is size-specific. A1 and A2 move the tiny band by +29.2 and +30.7 pp but lose 14.8 and 16.2 pp above 32 px, so the aggregate DUT number is not a uniform improvement.
+- The coverage-gap arm improves small, medium and large by 9.3, 13.8 and 11.9 pp at a cost of 13.7 pp on tiny, and the appearance gap between re-rendered and real patches stays large (real-versus-synthetic AUC 0.99), which is the likely cause.
 
 ## 10. Citation
 
 ```bibtex
-@article{li_cdff,
-  title  = {CDFF: A Closed-Loop Data Flywheel Framework with Staged
-            Validation for Controllable LSS Aerial Target Synthesis},
+@article{li_casf,
+  title  = {CASF: A Condition-driven Auditable Synthesis Framework for
+            Controllable Low-Slow-Small Aerial Target Dataset Synthesis},
   author = {Li, Qingming and Zhang, Yanxin and Zhu, Zhongpan and He, Bin},
-  note   = {Manuscript under review, Neurocomputing}
+  note   = {Manuscript in preparation; target venue Big Data Research}
 }
 ```
 

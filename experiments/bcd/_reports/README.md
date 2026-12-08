@@ -1,5 +1,12 @@
 # `_reports/` — v10 阶段的产物与存档
 
+> **发布范围说明（2026-12-08）**：本目录是实验过程的内部存档。文中提到的 `out_*` 各臂输出目录、
+> 逐样本 `.npz` 张量、`out_D_eval/` 评测结果、背景图库与 LoRA 权重**均不随本仓库发布**，
+> 只保留论文最终版本的汇总表（`compare_v4.md`、`experiments/downstream/eval_v2|eval_dut/` 下的
+> `multiseed_*_p0final_*`、`multiseed_*_s012_final|p2_*`、`strata_*.md`、`presence_check.json`、
+> `pool_contrast_audit.json`、`gap_render_audit.json`）。文中的路径指向作者本机，
+> 用于说明这些结果是如何算出来的，脚本本身可直接重跑。
+
 > 2026-10-07 建立。原先散落在 Windows 桌面的状态文件、对比图、一次性脚本，统一收拢到实验目录内，
 > 避免污染桌面、也避免与项目脱节。
 

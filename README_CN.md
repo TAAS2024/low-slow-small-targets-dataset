@@ -5,7 +5,9 @@
 面向低慢小（LSS）空中目标的**合成数据生成框架**：生成器 + 独立验证器 + 闭环反馈。
 每个样本的目标位置、尺度与标注框在渲染之前就已确定，渲染之后可被独立验证。
 
-配套论文：*CDFF: A Closed-Loop Data Flywheel Framework with Staged Validation for Controllable LSS Aerial Target Synthesis*（Neurocomputing 投稿）。
+> **命名说明**：本框架论文名为 **CASF — Condition-driven Auditable Synthesis Framework**。`CDFF`（Closed-loop Data Flywheel Framework）是内部代码代号，目录名、模块名、manifest 字段继续沿用，以保证历史实验产物仍可解读。
+
+配套论文：*CASF — Condition-driven Auditable Synthesis Framework for Controllable LSS Aerial Target Dataset Synthesis*（撰写中，目标期刊 Big Data Research）。
 
 ---
 
@@ -63,22 +65,34 @@ CDFF 把这两件事当作同一个问题处理：把一张普通背景照片转
 │   └── condition_generator_v7.py   # M3 深度/可供性 + 逐帧编排
 ├── generator/
 │   ├── lora_inpainter_v7.py        # M4/M5 LoRA 合成 + ControlNet 重绘
+│   ├── lora_loader.py              # LoRA 加载 / 检视 / 合并（kohya 格式）
+│   ├── gap_condition.py            # 缺口条件化渲染
 │   └── rgb2ir_converter.py         # M6 RGB→伪红外
 ├── validator/                      # V1–V9
 │   ├── v1_json_validator.py
 │   ├── v2_transformer_validator.py
+│   ├── v2_bg_gate.py               # 背景闸（消融臂用）
 │   ├── v3_controlnet_validator.py
 │   ├── v4_lora_validator.py
+│   ├── v4_raw_gate.py              # 原始图闸（消融臂用）
 │   ├── v5_ir_validator.py
 │   ├── v6_quality/                 # 感知质量 + IR 信号
 │   ├── v7_consistency/             # 尺寸 / 光照 / IR 框 / 跨模态
 │   │   └── test_s7_tristate.py     # 回归：PASS/FAIL/SKIP 不许混为一谈
+│   ├── hdu/                        # 硬例挖掘：特征 / 效用 / 选择器 / 判别器
 │   ├── v8_trajectory_validator.py
 │   └── v9_detection_validator.py
 ├── loop/
 │   ├── validator_pipeline.py       # S6→S9 短路串联
 │   ├── failure_buffer.py           # 失败缓冲 + 阈值触发
-│   └── trainable_classifier.py     # 范式 A 可训练分类器
+│   ├── trainable_classifier.py     # 范式 A 可训练分类器
+│   ├── router.py                   # 失败码 → 修复动作
+│   ├── retry_policy.py             # 按 (stage, 距离档) 的 Beta 后验重试
+│   ├── param_controller.py         # π 重分配
+│   ├── fine_tuner.py               # 增量微调适配器
+│   ├── weight_swap.py              # 适配器热切换（file_hash 防串档）
+│   ├── heldout_guard.py            # 留出集守门，拦截 reward hacking
+│   └── ratchet.py                  # θ 棘轮 + θmax 标定
 ├── training/                       # 目标 LoRA：配方 + 训练脚本 + 说明
 │   ├── train_lora.py               # diffusers+PEFT 训练器，导出 kohya 键
 │   ├── README.md                   # 已发布权重元数据里记录的配方
@@ -93,8 +107,19 @@ CDFF 把这两件事当作同一个问题处理：把一张普通背景照片转
 │   ├── build_quickstart.py
 │   └── smoke_run.py                # 无权重执行全部单元
 ├── tests/
-│   └── test_lora_loader.py         # 键名映射 + 合并数值自检
+│   ├── test_lora_loader.py         # 键名映射 + 合并数值自检
+│   ├── test_geometry_lss.py        # 框/尺度几何，无需权重
+│   ├── test_reallocate_modes.py    # π 重分配
+│   ├── test_closed_loop_parts.py   # 路由 / 重试 / 热切换 / 棘轮
+│   └── test_a4_gate_retry.py       # 闸门与重试的交互
 ├── experiments/                    # 复现脚本与汇总结果
+│   ├── bcd/                        # 闭环、消融与融合扫描
+│   ├── downstream/                 # 检测器训练与逐臂评估
+│   ├── chapter4_evaluator/         # 生成对的独立分析执行器
+│   ├── llm_eval/                   # LLM 解析器 vs 模板解析器
+│   ├── step_sweep/                 # 重绘质量步数扫描（D1–D8）
+│   ├── dataset_v9/                 # 数据集构建记录，200 组 × 10 帧
+│   └── dataset_v10/                # 闭环数据集 v10
 ├── THIRD_PARTY_LICENSES.md         # 第三方许可清单及其影响
 └── NOTICE                          # 署名，含底模许可声明
 ```
@@ -125,6 +150,19 @@ CDFF 把这两件事当作同一个问题处理：把一张普通背景照片转
 | V9 检测 | `validator/v9_detection_validator.py` | 3 | `S9_*` |
 
 闭环组件：`failure_buffer.py`（缓冲与阈值）、`validator_pipeline.py`（短路串联）、`trainable_classifier.py`（范式 A）。
+
+| 闭环环节 | 文件 | 作用 |
+|---|---|---|
+| 失败路由 | `loop/router.py` | 失败码 → 修复动作 |
+| 重试策略 | `loop/retry_policy.py` | 按 (stage, 距离档) 的 Beta 后验决定重采样 |
+| 参数控制 | `loop/param_controller.py` | π 重分配 |
+| 增量微调 | `loop/fine_tuner.py` | 在已接受批次上微调目标适配器 |
+| 适配器热切换 | `loop/weight_swap.py` | 切换生效适配器，以 `file_hash` 防串档 |
+| 留出集守门 | `loop/heldout_guard.py` | 拦截在留出集上过拟合代理指标的轮次 |
+| θ 棘轮 | `loop/ratchet.py` | 单调阈值调度与 θmax 标定 |
+| 缺口条件化 | `generator/gap_condition.py` | 按显式覆盖缺口条件渲染 |
+| 硬例挖掘 | `validator/hdu/` | 特征 / 效用 / 选择器 / 判别器 |
+| 消融闸门 | `validator/v2_bg_gate.py`、`validator/v4_raw_gate.py` | 各消融臂使用的背景闸与原始图闸 |
 
 V7 的每个维度只有三种状态——`PASS`、`FAIL`、`SKIP`，而 `SKIP` 不是通过：没有可用输入的维度记为 `SKIP` 并排除在判定之外，一个维度都没评估的样本判 `SKIP` 而不是接受。`python validator/v7_consistency/test_s7_tristate.py` 不需要任何模型权重就能校验这条约定。
 
@@ -235,27 +273,67 @@ for geo in out["geometry"]:
 
 ## 8. 结果
 
-基准为 300 对可见光–伪红外样本，覆盖九类场景、五个时段、五类天气，300 组条件互不重复：
+**本仓库公开的是代码，以及论文最终版本的汇总表。** 117 个逐样本张量（`.npz`）、各臂中间产物（`experiments/bcd/out_*`）、37,852 张背景图库、以及微调后的 LoRA 适配器均不随仓库分发；下列每张表都由 `experiments/` 里的脚本在用作者本地数据重跑时复现。
 
-| 指标 | 值 |
-|---|---|
-| 位置误差 E_pos | 1.226 ± 0.448 px |
-| 尺度误差 E_scale | 0.028 ± 0.021 |
-| IoU | 0.706 ± 0.126 |
-| IoU ≥ 0.5 占比 | 94.0% |
-| BRISQUE | 20.55 |
-| 通过率 | 88.3% |
-| 单对生成耗时 | 14.58 s |
+### 8.1 下游检测，五 seed（s0-s4）
 
-验证链相对单指标的价值：在 302 张成图上，仅用 BRISQUE 阈值接受 267 张（88.4%），V6→V7→V9 链接受 161 张（53.3%），两者一致 158 张。这 302 张就是 `out_E2/metrics.json`：主基准 300 张，加上重绘臂与直贴臂各一条同一个难例（a0149，20 px @ 180 m）——它过得了标量阈值却被验证链拒绝，并入后 Jaccard 由 0.590 降到 0.585，方向对验证链不利，所以不是择优挑选。在被标量阈值接受、又被验证链拒绝的那 109 张里，108 张带的是「目标不可检测」码，1 张未过可见光质量级；也就是说 40.8% 这个差集衡量的是检测器在几十像素目标上的显著性，不是成图的明显缺陷。`audit_tables_v20.py` 从这些逐样本记录重算每一张表并逐格断言，当前新克隆 51/51 通过，本地有背景池时 53/53，多出的两条是背景池普查。背景池本身（37,852 张）不在仓库内，故表 2 的场景行未断言；`audit_v20.py` 是作者侧工具，需要论文 .docx 源文件，不是仓库内复现入口。
-**消融 E1–E3。** E1 在 150 对配对目标上比较标记注入与直贴，几何与无参考质量上都是 null result（位置误差 1.241 对 1.241 px、IoU 0.706 对 0.706、BRISQUE 20.67 对 20.64），唯一被解析出的差异是局部对比比（1.338 对 1.655，配对 p = 4.9e-05）。E2 问两个几何条件是否都必要，重跑 100 对配对目标：双条件、仅深度、仅分割，另加两个中间分割权重。这几臂的对齐与全局质量按构造完全相同——坐标、尺度与标记几何都在生成模型上游固定——差异只出现在边界融合上：双条件劣于仅深度（边界梯度超额 2.286 对 2.114，配对 p = 1.1e-05），优于仅分割（2.316，p = 0.006，未校正）。把深度支路固定在 0.85、把分割权重降到 0.60 与 0.40，超额变为 2.276 与 2.249（p = 0.525 与 0.149）：单调但幅度很浅，分割权重只能解释到仅深度那条 0.172 差距中的 0.037，因此过约束不是成因。E3 关掉目标适配器，落位不受影响（1.252 对 1.249 px，p = 0.53），但框 IoU 从 0.706 移到 0.744（p = 9.0e-04，秩二列相关 r = 0.33），跟随的是适配器渲染出的轮廓，因为参考框由标记注入在上游固定。产物：`out_E1_fusion`、`out_E4_both`、`out_E4_depth`、`out_E4_seg`、`out_E4_d85s60`、`out_E4_d85s40`、`out_E4sweep_fusion`。
+`experiments/downstream/eval_v2/multiseed_session_last_s01234_p0final_anti.json`（Anti-UAV 测试集，域内）与 `experiments/downstream/eval_dut/multiseed_session_last_s01234_p0final_dut.json`（DUT Anti-UAV，跨域）。每臂在同样的 2,286 张真实帧上追加 600 张合成样本，YOLOv8n 训练 60 epoch、640 px、取最后一轮。
 
-论文 §4.5 共 12 个配对检验，均为双侧。按 Bonferroni 阈值 0.05/12 = 4.2e-03，只有三项仍站得住：重绘的边界效应（p = 4.9e-05）、双条件对仅深度（p = 1.1e-05）、适配器对框 IoU 的移动（p = 9.0e-04）。其余为探索性结果，论文里按探索性读。
+| 臂 | Anti-UAV AP50 | DUT AP50 |
+|:--|:--|:--|
+| A0（仅真实） | 0.9060 +/- 0.0077 | 0.2191 +/- 0.0217 |
+| A1（CASF 直贴） | 0.9340 | 0.3776 +/- 0.0200 |
+| A2（CASF，种子敏感重试） | 0.9393 | 0.3734 |
+| A2nf（不重试） | 0.9402 | 0.3628 +/- 0.0253 |
+| A2GR（缺口条件重渲） | 0.9394 +/- 0.0048 | 0.3289 +/- 0.0246 |
 
-**闭环三工况。** 每工况四轮、每轮 60 个目标点（`out_B_A1`、`out_B_A2`、`out_B_A3`）。A1 开环，每次尝试产出率稳定在 0.567–0.583，240 点中接受 138 个（57.5%）。A2 每轮结束后重分配采样预算：40 个分层是斜距与天气构成的采样网格单元，每个权重乘以该层平滑通过率与全局通过率之比，平滑式为 (passes + 2) / (attempts + 4)，再以下限锁在均分份额的 30% 后重新归一。它用 720 次尝试完成 240 点中的 172 个（71.7%）；A3 加上学习到的分层产出预测（距离与天气上的 logistic 模型，预测通过率低于 0.15 时该点在第二、三次抽取中被跳过），用 704 次尝试完成同样的 172 个。四轮下来权重从 40 个等分层（max/min = 1.00）走到 6.15 倍跨度，单接受样本成本从 30.9 s（A1）升到 74.7 s（A2）与 84.9 s（A3）。因此闭环改变的是哪一层填满配额，而不是单个样本渲染得多好：参数更新通路被容量为 50 / 30 / 20 的缓冲把着，四轮各 60 点远未触达，且 BRISQUE 与 IoU 在四轮之间并不单调变好。另有一条构成性告诫——末级验证要求检测器定位每一个真实框，而 A1 的拒绝里 71% 带的是「目标不可检测」码，所以闭环接受的样本是被检测器筛出来的子集，用它评估同族检测器构成循环。
+| 对比 | 域内（pp） | 跨域（pp） | 判决 |
+|:--|:--|:--|:--|
+| A1 - A0 | +2.80，boot [1.02, 4.96] | +15.85，boot [11.63, 20.23] | 两域提升 |
+| A2 - A0 | +3.33 | +15.42 | 两域提升 |
+| A2 - A2nf | -0.09 n.s. | +1.06，boot [0.30, 1.81]，t [-2.50, 4.62] | 不显著（H6 未成立） |
+| A2 - A1 | +0.53 n.s. | -0.42 n.s. | 打平 |
+| A2GR - A2nf | -0.08 n.s. | -3.39，t [-5.02, -1.76] | 跨域退化 |
 
+### 8.2 对照臂（三 seed）与尺寸分档
 
-需要说明证据边界：实验刻画的是**生成过程**——目标是否落在要求的位置与尺度、缺陷样本是否被拦下——而不是产品效用。没有检测器在 CDFF 输出上训练并在真实影像上评估，因此本文不支持"检测精度提升"的主张。
+`eval_*/multiseed_session_last_s012_final_*` 与 `eval_*/multiseed_session_last_s012_p2_*`。
+
+| 臂 | Anti-UAV AP50 | DUT AP50 |
+|:--|:--|:--|
+| A0dup（双份真实，无合成） | 0.9044 | 0.1892 |
+| Atgt（强制 tiny，短边 4-16 px） | 0.9211 | 0.3110 |
+| A1rand（随机背景与位置） | 0.9272 | 0.4484 +/- 0.0392 |
+| Asd（原生 SD 重绘，无门控） | 0.9400 | 0.3032 +/- 0.0079 |
+
+跨域尺寸分档（`strata_bdr_core.md`、`strata_final.md`、`strata_a2gr_s01234.md`；单位为百分点；tiny < 16 px，small 16-24，medium 24-32，large > 32）：
+
+| 对比 | tiny | small | medium | large |
+|:--|--:|--:|--:|--:|
+| A1 - A0 | +29.2 | +4.7 | -3.5 | -14.8 |
+| A2 - A0 | +30.7 | +6.4 | +0.4 | -16.2 |
+| A2GR - A2nf | -13.70 | +9.26 | +13.75 | +11.86 |
+| Atgt - A1 | +3.94 | -9.76 | -25.19 | -18.48 |
+| A1 - A1rand | +0.1 | +0.57 | -4.15 | -26.5 |
+
+A1 与 A2 的提升几乎全部走 tiny 档；缺口条件臂用小、中、大档换回了 tiny 档的损失；A1rand 跨域反超 A1，因为它把短边采样到 96 px，而规划器上限只有 35 px，DUT 恰恰有 27% 的框大于 32 px。
+
+### 8.3 生成成本
+
+`experiments/bcd/_reports/compare_v4.md`：每臂 240 个目标点，seed 0，p 为对 G0 的双比例 z 检验。
+
+| 臂 | 门 | 重试 | 尝试 | 接受 | 产率 | 每接受样本 GPU-s |
+|:--|:--|:--|--:|--:|--:|--:|
+| G0 | - | - | 240 | 121 | 0.504 | 37.7 |
+| G-R | - | 均匀 + 重分配 | 442 | 165 | 0.373 | 55.8 |
+| G-RU | - | 同上 | 449 | 162 | 0.361 | 48.3 |
+| G-GR | 是 | 仅种子敏感失败 | 398 | 189 | 0.475 | 46.5 |
+| G-GRs | 是 | 自适应 tau | 319 | 170 | 0.533 | 33.0 |
+| G-G | 是 | - | 240 | 143 | 0.596 | 29.2 |
+
+只有 G-G 相对 G0 显著（产率 +9.2 pp、成本 -23%，p = 0.0435）。对质量失败重试是无效的：BRISQUE 背景门在渲染前就已判定，63 次重试救回 0 次，所以路由规则是「门在前，只对种子敏感失败重试」。
+
+**证据支持什么、不支持什么。** 这些测量刻画的是**生成过程**——目标是否落在指定的位置与尺度上、缺陷样本是否被拦下、闭环的成本是多少。它们并不构成检测精度的普遍收益。跨域收益是分档特定的，缺口条件臂在 tiny 档退化，预注册假设 H3（A1 >= A1rand）与 H6（A2 跨域优于 A2nf）均未成立，正文照实报告。
 
 ---
 
@@ -264,18 +342,18 @@ for geo in out["geometry"]:
 - **尺度按声明值检查，物理投影默认关闭。** 生成端按声明距离的解析式（Eq. 3）定尺寸，V7 拿 realised 框和同一个声明值比（`check_alignment` + `expected_px`）。物理投影这条路——机型真实尺寸 + 60° FOV 反推——仍留在文件里但只是可选项（`physical_fallback=True`、`--physical-fallback`），它与 1/d 落位几何差约一个数量级，不能当门禁用。没有输入的维度记为 `SKIP`，绝不当通过。`alignment_tolerance` 默认 0.50 是产出论文通过率的运行时配置，收紧即改变那些数字。
 - 论文描述的三路失败缓冲分流与「批次通过率低于 10% 时阈值回退」属于设计约束，代码实现了缓冲本体与分级短路，未实现分流调度与回退。
 - V9 使用 COCO 预训练的 YOLOv8x，其类别表不含无人机，因此只作为下游显著性代理，不构成检测精度证据。
-- 闭环改变的是采样预算，不是生成器本身。四轮下来被容量 50 / 30 / 20 把着的参数更新通路从未触达，BRISQUE 与 IoU 也不单调变好；实测效应是配额完成率从 57.5% 升到 71.7%，代价是单接受样本成本 2.4 倍。
-- 论文 §4.5 的 12 个配对检验里，只有三项能过 Bonferroni 阈值 0.05/12 = 4.2e-03，其余是未校正的单次比较值，按探索性读。
-- E2 各臂的对齐与全局质量按构造完全相同，所以那张表不可能显示条件对落位的影响，比较只在边界融合指标上有信息量。
+- 闭环改变的是采样预算，不是生成器本身。四轮运行里被容量 50 / 30 / 20 把着的参数更新通路从未触达，闭环真正换到的是 §8.3 里的产率与成本差：G-G 在 240 点里完成 143 个，G0 是 121 个，单接受样本成本 29.2 GPU-s 对 37.7 GPU-s。对质量失败做重试没有用，因为给定背景的 BRISQUE 判决在渲染前就已定死。
+- 跨域收益是分档特定的。A1 与 A2 把 tiny 档顶高 29.2 和 30.7 pp，但在大于 32 px 的档上分别丢 14.8 和 16.2 pp，所以 DUT 的总体数字不能读成全面提升。
+- 缺口条件臂把小、中、大档提升 9.3、13.8、11.9 pp，代价是 tiny 档掉 13.7 pp；重渲块与真实块的外观差距仍然很大（真伪判别 AUC 0.99），这是最可能的原因。
 
 ## 10. 引用
 
 ```bibtex
-@article{li_cdff,
-  title  = {CDFF: A Closed-Loop Data Flywheel Framework with Staged
-            Validation for Controllable LSS Aerial Target Synthesis},
+@article{li_casf,
+  title  = {CASF: A Condition-driven Auditable Synthesis Framework for
+            Controllable Low-Slow-Small Aerial Target Dataset Synthesis},
   author = {Li, Qingming and Zhang, Yanxin and Zhu, Zhongpan and He, Bin},
-  note   = {Manuscript under review, Neurocomputing}
+  note   = {Manuscript in preparation; target venue Big Data Research}
 }
 ```
 

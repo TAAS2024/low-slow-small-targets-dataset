@@ -131,6 +131,11 @@ def _coerce(text: str):
         return False
     if low in {"none", "null"}:
         return None
+    if text.strip().startswith(("[", "{")):
+        try:
+            return json.loads(text)
+        except ValueError:
+            pass
     for cast in (int, float):
         try:
             return cast(text)
@@ -363,6 +368,14 @@ def train(cfg: dict) -> Path:
         except Exception as exc:                     # noqa: BLE001
             print(f"xformers unavailable ({exc}); continuing without it")
 
+    # B 线（闭环增量微调）：先把当前适配器折叠进 UNet，再训练一个小的残差 LoRA。
+    # 导出后由 loop/fine_tuner.py 把「当前适配器 + 残差」按秩拼接成单个 kohya 文件。
+    base_adapter = cfg.get("init", {}).get("base_adapter") if isinstance(cfg.get("init"), dict) else None
+    if base_adapter:
+        from generator.lora_loader import merge_lora_into_unet
+        print(f"init: folding base adapter into UNet → {base_adapter}")
+        merge_lora_into_unet(unet, base_adapter)
+
     lora = cfg["lora"]
     unet = get_peft_model(unet, LoraConfig(
         r=int(lora["rank"]),
@@ -388,15 +401,21 @@ def train(cfg: dict) -> Path:
     optimizer = torch.optim.AdamW(trainable, lr=float(t["learning_rate"]),
                                   weight_decay=float(t["adam_weight_decay"]))
 
-    dataset = CaptionedImageDataset(
-        Path(cfg["data"]["image_dir"]).expanduser(),
-        tokenizer,
-        resolution=int(cfg["data"]["resolution"]),
-        flip_aug=bool(cfg["data"]["flip_aug"]),
-        repeats=int(cfg["data"]["num_repeats"]),
-        caption_ext=str(cfg["data"]["caption_extension"]),
-        class_token=cfg["data"]["class_token"],
-    )
+    def _mk(dir_, reps):
+        return CaptionedImageDataset(
+            Path(dir_).expanduser(),
+            tokenizer,
+            resolution=int(cfg["data"]["resolution"]),
+            flip_aug=bool(cfg["data"]["flip_aug"]),
+            repeats=int(reps),
+            caption_ext=str(cfg["data"]["caption_extension"]),
+            class_token=cfg["data"]["class_token"],
+        )
+    dataset = _mk(cfg["data"]["image_dir"], cfg["data"]["num_repeats"])
+    # data.extra_dirs: [[dir, repeats], ...] —— 闭环续训时混入真实图回放，防遗忘/自蒸馏坍缩
+    for extra in (cfg["data"].get("extra_dirs") or []):
+        d2, r2 = (extra if isinstance(extra, (list, tuple)) else (extra, 1))
+        dataset.pairs += _mk(d2, r2).pairs
     dataloader = DataLoader(dataset, batch_size=int(t["batch_size"]),
                             shuffle=True, num_workers=0)
 
